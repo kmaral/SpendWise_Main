@@ -966,10 +966,14 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
             if (_type != 'transfer')
               DropdownButtonFormField<String>(
                 initialValue: _categoryValueForType(_type),
+                isExpanded: true,
                 decoration: const InputDecoration(
                   labelText: 'Category',
                   border: OutlineInputBorder(),
                 ),
+                selectedItemBuilder: (context) => _getUniqueCategories(_type)
+                    .map((c) => Text(c.name, overflow: TextOverflow.ellipsis))
+                    .toList(),
                 items: _getUniqueCategories(_type)
                     .map(
                       (c) => DropdownMenuItem(
@@ -978,7 +982,12 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                           children: [
                             Icon(c.iconData, size: 20, color: c.colorData),
                             const SizedBox(width: 8),
-                            Text(c.name),
+                            Expanded(
+                              child: Text(
+                                c.name,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
                           ],
                         ),
                       ),
@@ -1638,10 +1647,14 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
             if (_type != 'transfer')
               DropdownButtonFormField<String>(
                 initialValue: _categoryValueForType(_type),
+                isExpanded: true,
                 decoration: const InputDecoration(
                   labelText: 'Category',
                   border: OutlineInputBorder(),
                 ),
+                selectedItemBuilder: (context) => _getUniqueCategories(_type)
+                    .map((c) => Text(c.name, overflow: TextOverflow.ellipsis))
+                    .toList(),
                 items: _getUniqueCategories(_type)
                     .map(
                       (c) => DropdownMenuItem(
@@ -1650,7 +1663,12 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                           children: [
                             Icon(c.iconData, size: 20, color: c.colorData),
                             const SizedBox(width: 8),
-                            Text(c.name),
+                            Expanded(
+                              child: Text(
+                                c.name,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
                           ],
                         ),
                       ),
@@ -1907,7 +1925,9 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
             width: double.infinity,
             child: ElevatedButton(
               onPressed: _update,
-              style: ElevatedButton.styleFrom(padding: const EdgeInsets.all(16)),
+              style: ElevatedButton.styleFrom(
+                padding: const EdgeInsets.all(16),
+              ),
               child: const Text(
                 'Update Transaction',
                 style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
@@ -2134,9 +2154,9 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
     ]);
 
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Transaction updated')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Transaction updated')));
       Navigator.pop(context);
     }
   }
