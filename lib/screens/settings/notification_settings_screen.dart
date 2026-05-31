@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -50,6 +52,7 @@ class _NotificationSettingsScreenState
     extends State<NotificationSettingsScreen> {
   bool _loading = true;
   bool _saving = false;
+  bool _canExactAlarm = true;
 
   // Transactions
   bool _txnEnabled = false;
@@ -80,35 +83,39 @@ class _NotificationSettingsScreenState
 
   Future<void> _load() async {
     final p = await SharedPreferences.getInstance();
+    final canExact = await NotificationService.canScheduleExactAlarms();
     setState(() {
       _txnEnabled = p.getBool(_kTxnEnabled) ?? false;
       _txnDaily = p.getBool(_kTxnDaily) ?? true;
       final days = p.getString(_kTxnDays) ?? '';
-      _txnDays = days.isEmpty
-          ? []
-          : days.split(',').map(int.parse).toList();
+      _txnDays = days.isEmpty ? [] : days.split(',').map(int.parse).toList();
       _txnTime = TimeOfDay(
-          hour: p.getInt(_kTxnHour) ?? 21,
-          minute: p.getInt(_kTxnMin) ?? 0);
+        hour: p.getInt(_kTxnHour) ?? 21,
+        minute: p.getInt(_kTxnMin) ?? 0,
+      );
 
       _invEnabled = p.getBool(_kInvEnabled) ?? false;
       _invDay = p.getInt(_kInvDay) ?? 1;
       _invTime = TimeOfDay(
-          hour: p.getInt(_kInvHour) ?? 10,
-          minute: p.getInt(_kInvMin) ?? 0);
+        hour: p.getInt(_kInvHour) ?? 10,
+        minute: p.getInt(_kInvMin) ?? 0,
+      );
 
       _loanEnabled = p.getBool(_kLoanEnabled) ?? false;
       _loanBefore = p.getInt(_kLoanBefore) ?? 3;
       _loanTime = TimeOfDay(
-          hour: p.getInt(_kLoanHour) ?? 9,
-          minute: p.getInt(_kLoanMin) ?? 0);
+        hour: p.getInt(_kLoanHour) ?? 9,
+        minute: p.getInt(_kLoanMin) ?? 0,
+      );
 
       _cardEnabled = p.getBool(_kCardEnabled) ?? false;
       _cardBefore = p.getInt(_kCardBefore) ?? 3;
       _cardTime = TimeOfDay(
-          hour: p.getInt(_kCardHour) ?? 9,
-          minute: p.getInt(_kCardMin) ?? 0);
+        hour: p.getInt(_kCardHour) ?? 9,
+        minute: p.getInt(_kCardMin) ?? 0,
+      );
 
+      _canExactAlarm = canExact;
       _loading = false;
     });
   }
@@ -215,11 +222,15 @@ class _NotificationSettingsScreenState
                 ? const SizedBox(
                     width: 18,
                     height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2))
-                : Text('Save',
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : Text(
+                    'Save',
                     style: TextStyle(
-                        fontWeight: FontWeight.bold,
-                        color: Theme.of(context).colorScheme.primary)),
+                      fontWeight: FontWeight.bold,
+                      color: Theme.of(context).colorScheme.primary,
+                    ),
+                  ),
           ),
         ],
       ),
@@ -228,27 +239,110 @@ class _NotificationSettingsScreenState
           : ListView(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
               children: [
+                // ── Exact alarm permission warning (Android 12+) ────────────
+                if (Platform.isAndroid && !_canExactAlarm) ...[
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF59E0B).withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: const Color(0xFFF59E0B).withValues(alpha: 0.5),
+                        width: 1.5,
+                      ),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Padding(
+                          padding: EdgeInsets.only(top: 2),
+                          child: Icon(
+                            Icons.alarm_off_rounded,
+                            color: Color(0xFFF59E0B),
+                            size: 20,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'Exact Alarm Permission Needed',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 13,
+                                  color: Color(0xFFF59E0B),
+                                ),
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                'Android requires "Alarms & Reminders" permission for notifications to fire at the exact time you set. Tap Grant to enable it in system settings.',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: Colors.grey[700],
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              SizedBox(
+                                height: 32,
+                                child: ElevatedButton(
+                                  onPressed: () async {
+                                    await NotificationService.openExactAlarmSettings();
+                                    // Re-check after returning from settings
+                                    final can =
+                                        await NotificationService.canScheduleExactAlarms();
+                                    if (mounted) {
+                                      setState(() => _canExactAlarm = can);
+                                    }
+                                  },
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: const Color(0xFFF59E0B),
+                                    foregroundColor: Colors.white,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 16,
+                                    ),
+                                    textStyle: const TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                  child: const Text('Grant Permission'),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                ],
+
                 // ── Intro banner ────────────────────────────────────────────
                 Container(
                   padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
-                    color: Theme.of(context)
-                        .colorScheme
-                        .primaryContainer
-                        .withValues(alpha: 0.6),
+                    color: Theme.of(
+                      context,
+                    ).colorScheme.primaryContainer.withValues(alpha: 0.6),
                     borderRadius: BorderRadius.circular(14),
                   ),
                   child: Row(
                     children: [
-                      Icon(Icons.notifications_active,
-                          color: Theme.of(context).colorScheme.primary,
-                          size: 22),
+                      Icon(
+                        Icons.notifications_active,
+                        color: Theme.of(context).colorScheme.primary,
+                        size: 22,
+                      ),
                       const SizedBox(width: 12),
                       Expanded(
                         child: Text(
                           'Configure reminders for each section. Changes take effect after saving.',
                           style: TextStyle(
-                              fontSize: 13, color: Colors.grey[700]),
+                            fontSize: 13,
+                            color: Colors.grey[700],
+                          ),
                         ),
                       ),
                     ],
@@ -273,16 +367,18 @@ class _NotificationSettingsScreenState
                     if (!_txnDaily) ...[
                       const Padding(
                         padding: EdgeInsets.fromLTRB(16, 8, 16, 4),
-                        child: Text('Select days',
-                            style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                                color: Colors.grey)),
+                        child: Text(
+                          'Select days',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.grey,
+                          ),
+                        ),
                       ),
                       _DaySelector(
                         selected: _txnDays,
-                        onChanged: (days) =>
-                            setState(() => _txnDays = days),
+                        onChanged: (days) => setState(() => _txnDays = days),
                       ),
                     ],
                     _TimeTile(
@@ -325,7 +421,8 @@ class _NotificationSettingsScreenState
                   subtitle: 'Reminder before EMI due dates',
                   enabled: _loanEnabled,
                   onToggle: (v) => setState(() => _loanEnabled = v),
-                  badge: '${widget.loans.where((l) => l.status == 'active').length} active',
+                  badge:
+                      '${widget.loans.where((l) => l.status == 'active').length} active',
                   children: [
                     _StepperTile(
                       label: 'Days before due date',
@@ -351,7 +448,8 @@ class _NotificationSettingsScreenState
                   subtitle: 'Reminder before payment due dates',
                   enabled: _cardEnabled,
                   onToggle: (v) => setState(() => _cardEnabled = v),
-                  badge: '${widget.creditCards.where((c) => c.isActive).length} active',
+                  badge:
+                      '${widget.creditCards.where((c) => c.isActive).length} active',
                   children: [
                     _StepperTile(
                       label: 'Days before due date',
@@ -403,10 +501,11 @@ class _NotifSection extends StatelessWidget {
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
         side: BorderSide(
-            color: enabled
-                ? color.withValues(alpha: 0.4)
-                : Colors.grey.withValues(alpha: 0.2),
-            width: 1.5),
+          color: enabled
+              ? color.withValues(alpha: 0.4)
+              : Colors.grey.withValues(alpha: 0.2),
+          width: 1.5,
+        ),
       ),
       child: Column(
         children: [
@@ -418,12 +517,16 @@ class _NotifSection extends StatelessWidget {
                 Container(
                   padding: const EdgeInsets.all(8),
                   decoration: BoxDecoration(
-                      color: enabled
-                          ? color.withValues(alpha: 0.15)
-                          : Colors.grey.withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(10)),
-                  child: Icon(icon,
-                      color: enabled ? color : Colors.grey, size: 18),
+                    color: enabled
+                        ? color.withValues(alpha: 0.15)
+                        : Colors.grey.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Icon(
+                    icon,
+                    color: enabled ? color : Colors.grey,
+                    size: 18,
+                  ),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -432,39 +535,44 @@ class _NotifSection extends StatelessWidget {
                     children: [
                       Row(
                         children: [
-                          Text(title,
-                              style: TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 14,
-                                  color: enabled
-                                      ? null
-                                      : Colors.grey)),
+                          Text(
+                            title,
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 14,
+                              color: enabled ? null : Colors.grey,
+                            ),
+                          ),
                           if (badge != null) ...[
                             const SizedBox(width: 8),
                             Container(
                               padding: const EdgeInsets.symmetric(
-                                  horizontal: 6, vertical: 2),
-                              decoration: BoxDecoration(
-                                color:
-                                    color.withValues(alpha: 0.1),
-                                borderRadius:
-                                    BorderRadius.circular(6),
+                                horizontal: 6,
+                                vertical: 2,
                               ),
-                              child: Text(badge!,
-                                  style: TextStyle(
-                                      fontSize: 10,
-                                      color: color,
-                                      fontWeight: FontWeight.bold)),
+                              decoration: BoxDecoration(
+                                color: color.withValues(alpha: 0.1),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                badge!,
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  color: color,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
                             ),
                           ],
                         ],
                       ),
-                      Text(subtitle,
-                          style: TextStyle(
-                              fontSize: 11,
-                              color: enabled
-                                  ? Colors.grey[600]
-                                  : Colors.grey[400])),
+                      Text(
+                        subtitle,
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: enabled ? Colors.grey[600] : Colors.grey[400],
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -479,9 +587,7 @@ class _NotifSection extends StatelessWidget {
           ),
           // Settings — only shown when enabled
           if (enabled) ...[
-            Divider(
-                height: 1,
-                color: color.withValues(alpha: 0.2)),
+            Divider(height: 1, color: color.withValues(alpha: 0.2)),
             ...children,
             const SizedBox(height: 8),
           ],
@@ -498,17 +604,17 @@ class _SwitchRow extends StatelessWidget {
   final bool value;
   final ValueChanged<bool> onChanged;
 
-  const _SwitchRow(
-      {required this.label,
-      required this.value,
-      required this.onChanged});
+  const _SwitchRow({
+    required this.label,
+    required this.value,
+    required this.onChanged,
+  });
 
   @override
   Widget build(BuildContext context) {
     return SwitchListTile.adaptive(
       dense: true,
-      title: Text(label,
-          style: const TextStyle(fontSize: 14)),
+      title: Text(label, style: const TextStyle(fontSize: 14)),
       value: value,
       onChanged: onChanged,
       contentPadding: const EdgeInsets.symmetric(horizontal: 16),
@@ -521,17 +627,17 @@ class _TimeTile extends StatelessWidget {
   final TimeOfDay time;
   final ValueChanged<TimeOfDay> onChanged;
 
-  const _TimeTile(
-      {required this.label,
-      required this.time,
-      required this.onChanged});
+  const _TimeTile({
+    required this.label,
+    required this.time,
+    required this.onChanged,
+  });
 
   @override
   Widget build(BuildContext context) {
     return ListTile(
       dense: true,
-      title: Text(label,
-          style: const TextStyle(fontSize: 14)),
+      title: Text(label, style: const TextStyle(fontSize: 14)),
       trailing: TextButton(
         onPressed: () async {
           final picked = await showTimePicker(
@@ -543,8 +649,9 @@ class _TimeTile extends StatelessWidget {
         child: Text(
           time.format(context),
           style: TextStyle(
-              fontWeight: FontWeight.bold,
-              color: Theme.of(context).colorScheme.primary),
+            fontWeight: FontWeight.bold,
+            color: Theme.of(context).colorScheme.primary,
+          ),
         ),
       ),
     );
@@ -556,19 +663,21 @@ class _DayOfMonthTile extends StatelessWidget {
   final int value;
   final ValueChanged<int> onChanged;
 
-  const _DayOfMonthTile(
-      {required this.label,
-      required this.value,
-      required this.onChanged});
+  const _DayOfMonthTile({
+    required this.label,
+    required this.value,
+    required this.onChanged,
+  });
 
   @override
   Widget build(BuildContext context) {
     return ListTile(
       dense: true,
-      title: Text(label,
-          style: const TextStyle(fontSize: 14)),
-      subtitle: Text('Day $value of every month',
-          style: TextStyle(fontSize: 12, color: Colors.grey[500])),
+      title: Text(label, style: const TextStyle(fontSize: 14)),
+      subtitle: Text(
+        'Day $value of every month',
+        style: TextStyle(fontSize: 12, color: Colors.grey[500]),
+      ),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -576,9 +685,10 @@ class _DayOfMonthTile extends StatelessWidget {
             icon: const Icon(Icons.remove_circle_outline, size: 20),
             onPressed: value > 1 ? () => onChanged(value - 1) : null,
           ),
-          Text('$value',
-              style: const TextStyle(
-                  fontWeight: FontWeight.bold, fontSize: 15)),
+          Text(
+            '$value',
+            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+          ),
           IconButton(
             icon: const Icon(Icons.add_circle_outline, size: 20),
             onPressed: value < 28 ? () => onChanged(value + 1) : null,
@@ -608,10 +718,11 @@ class _StepperTile extends StatelessWidget {
   Widget build(BuildContext context) {
     return ListTile(
       dense: true,
-      title: Text(label,
-          style: const TextStyle(fontSize: 14)),
-      subtitle: Text('$value day${value != 1 ? 's' : ''} before',
-          style: TextStyle(fontSize: 12, color: Colors.grey[500])),
+      title: Text(label, style: const TextStyle(fontSize: 14)),
+      subtitle: Text(
+        '$value day${value != 1 ? 's' : ''} before',
+        style: TextStyle(fontSize: 12, color: Colors.grey[500]),
+      ),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -619,9 +730,10 @@ class _StepperTile extends StatelessWidget {
             icon: const Icon(Icons.remove_circle_outline, size: 20),
             onPressed: value > min ? () => onChanged(value - 1) : null,
           ),
-          Text('$value',
-              style: const TextStyle(
-                  fontWeight: FontWeight.bold, fontSize: 15)),
+          Text(
+            '$value',
+            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+          ),
           IconButton(
             icon: const Icon(Icons.add_circle_outline, size: 20),
             onPressed: value < max ? () => onChanged(value + 1) : null,
@@ -636,13 +748,17 @@ class _DaySelector extends StatelessWidget {
   final List<int> selected; // 1=Mon…7=Sun
   final ValueChanged<List<int>> onChanged;
 
-  const _DaySelector(
-      {required this.selected, required this.onChanged});
+  const _DaySelector({required this.selected, required this.onChanged});
 
   static const _labels = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
   static const _full = [
-    'Monday', 'Tuesday', 'Wednesday', 'Thursday',
-    'Friday', 'Saturday', 'Sunday'
+    'Monday',
+    'Tuesday',
+    'Wednesday',
+    'Thursday',
+    'Friday',
+    'Saturday',
+    'Sunday',
   ];
 
   @override
@@ -673,9 +789,10 @@ class _DaySelector extends StatelessWidget {
                       : const Color(0xFF3B82F6).withValues(alpha: 0.08),
                   shape: BoxShape.circle,
                   border: Border.all(
-                      color: on
-                          ? const Color(0xFF3B82F6)
-                          : Colors.grey.withValues(alpha: 0.3)),
+                    color: on
+                        ? const Color(0xFF3B82F6)
+                        : Colors.grey.withValues(alpha: 0.3),
+                  ),
                 ),
                 child: Center(
                   child: Text(

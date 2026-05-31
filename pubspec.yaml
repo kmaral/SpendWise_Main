@@ -45,7 +45,6 @@ dependencies:
   # Notifications
   flutter_local_notifications: ^18.0.0
   timezone: ^0.9.4
-  flutter_timezone: ^1.0.4
 
   # Firebase
   firebase_core: ^3.15.2

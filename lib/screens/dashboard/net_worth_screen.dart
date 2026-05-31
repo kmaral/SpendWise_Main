@@ -57,11 +57,29 @@ class NetWorthScreen extends StatelessWidget {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Assets & Liabilities'),
+        title: const Text(
+          'Assets & Liabilities',
+          style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+        ),
         centerTitle: false,
+        iconTheme: const IconThemeData(color: Colors.white),
+        elevation: 0,
+        flexibleSpace: Container(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              colors: [
+                Theme.of(context).colorScheme.primary,
+                Theme.of(context).colorScheme.secondary,
+              ],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
+          ),
+        ),
       ),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+        padding: EdgeInsets.fromLTRB(
+            16, 16, 16, 32 + MediaQuery.paddingOf(context).bottom),
         children: [
           // ── Net Worth summary ───────────────────────────────────────────────
           _NetWorthCard(
@@ -295,16 +313,15 @@ class _NetWorthCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final netColor =
         netWorth >= 0 ? const Color(0xFF10B981) : const Color(0xFFEF4444);
+    final cs = Theme.of(context).colorScheme;
     return Card(
-      elevation: 0,
+      elevation: 4,
+      shadowColor: cs.primary.withValues(alpha: 0.3),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       child: Container(
         decoration: BoxDecoration(
           gradient: LinearGradient(
-            colors: [
-              Theme.of(context).colorScheme.primaryContainer,
-              Theme.of(context).colorScheme.tertiaryContainer,
-            ],
+            colors: [cs.primary, cs.secondary],
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
           ),
@@ -313,29 +330,37 @@ class _NetWorthCard extends StatelessWidget {
         padding: const EdgeInsets.all(22),
         child: Column(
           children: [
-            Text('Net Worth',
-                style: Theme.of(context)
-                    .textTheme
-                    .titleMedium
-                    ?.copyWith(fontWeight: FontWeight.bold)),
-            const SizedBox(height: 6),
             Text(
-              '${netWorth >= 0 ? '+' : ''}$currency${NetWorthScreen._fmt(netWorth)}',
+              'Net Worth',
               style: TextStyle(
-                  fontSize: 32,
+                fontWeight: FontWeight.bold,
+                fontSize: 14,
+                color: Colors.white.withValues(alpha: 0.85),
+                letterSpacing: 0.5,
+              ),
+            ),
+            const SizedBox(height: 6),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                '${netWorth >= 0 ? '+' : ''}$currency${NetWorthScreen._fmt(netWorth)}',
+                style: TextStyle(
+                  fontSize: 36,
                   fontWeight: FontWeight.bold,
-                  color: netColor),
+                  color: netWorth == 0 ? Colors.white : netColor,
+                ),
+              ),
             ),
             const SizedBox(height: 18),
             Row(
               children: [
                 Expanded(
                     child: _chip('Assets', totalAssets,
-                        const Color(0xFF10B981), currency)),
+                        const Color(0xFF34D399), currency)),
                 const SizedBox(width: 10),
                 Expanded(
                     child: _chip('Liabilities', totalLiabilities,
-                        const Color(0xFFEF4444), currency)),
+                        const Color(0xFFF87171), currency)),
               ],
             ),
             const SizedBox(height: 16),
@@ -348,10 +373,12 @@ class _NetWorthCard extends StatelessWidget {
                   children: [
                     Text('Assets',
                         style: TextStyle(
-                            fontSize: 11, color: Colors.grey[600])),
+                            fontSize: 11,
+                            color: Colors.white.withValues(alpha: 0.7))),
                     Text('Liabilities',
                         style: TextStyle(
-                            fontSize: 11, color: Colors.grey[600])),
+                            fontSize: 11,
+                            color: Colors.white.withValues(alpha: 0.7))),
                   ],
                 ),
                 const SizedBox(height: 4),
@@ -361,18 +388,13 @@ class _NetWorthCard extends StatelessWidget {
                     children: [
                       Container(
                           height: 8,
-                          color: const Color(0xFFEF4444).withValues(alpha: 0.3)),
+                          color: Colors.white.withValues(alpha: 0.2)),
                       FractionallySizedBox(
                         widthFactor: assetRatio,
                         child: Container(
                           height: 8,
                           decoration: BoxDecoration(
-                            gradient: const LinearGradient(
-                              colors: [
-                                Color(0xFF10B981),
-                                Color(0xFF3B82F6)
-                              ],
-                            ),
+                            color: Colors.white.withValues(alpha: 0.75),
                             borderRadius: BorderRadius.circular(6),
                           ),
                         ),
@@ -383,7 +405,9 @@ class _NetWorthCard extends StatelessWidget {
                 const SizedBox(height: 4),
                 Text(
                   '${(assetRatio * 100).toStringAsFixed(1)}% assets',
-                  style: TextStyle(fontSize: 10, color: Colors.grey[500]),
+                  style: TextStyle(
+                      fontSize: 10,
+                      color: Colors.white.withValues(alpha: 0.7)),
                 ),
               ],
             ),
@@ -397,22 +421,28 @@ class _NetWorthCard extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
+        color: Colors.white.withValues(alpha: 0.15),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: color.withValues(alpha: 0.3), width: 1.5),
+        border: Border.all(
+            color: Colors.white.withValues(alpha: 0.25), width: 1.5),
       ),
       child: Column(
         children: [
-          Text(label,
-              style: TextStyle(
-                  fontSize: 11,
-                  color: color.withValues(alpha: 0.8),
-                  fontWeight: FontWeight.w600)),
-          const SizedBox(height: 3),
           Text(
-            '$currency${NetWorthScreen._fmt(amount)}',
+            label,
             style: TextStyle(
-                fontSize: 16, fontWeight: FontWeight.bold, color: color),
+                fontSize: 11,
+                color: Colors.white.withValues(alpha: 0.8),
+                fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 3),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              '$currency${NetWorthScreen._fmt(amount)}',
+              style: TextStyle(
+                  fontSize: 16, fontWeight: FontWeight.bold, color: color),
+            ),
           ),
         ],
       ),
@@ -448,7 +478,7 @@ class _ExpandableCard extends StatefulWidget {
 }
 
 class _ExpandableCardState extends State<_ExpandableCard> {
-  bool _expanded = true;
+  bool _expanded = false;
 
   @override
   Widget build(BuildContext context) {

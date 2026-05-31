@@ -1,5 +1,8 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
-import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:timezone/timezone.dart' as tz;
 import 'package:timezone/data/latest_all.dart' as tz;
 
@@ -10,22 +13,19 @@ class NotificationService {
       FlutterLocalNotificationsPlugin();
 
   // Notification IDs
-  static const int _transactionBaseId = 2000; // +0 = daily, +1..+7 = per weekday
+  static const int _transactionBaseId =
+      2000; // +0 = daily, +1..+7 = per weekday
   static const int _investmentsId = 1000;
   static const int _loansBaseId = 3000;
   static const int _cardsBaseId = 4000;
 
+  static const _tzChannel = MethodChannel('com.spendwise.app/timezone');
+
   static Future<void> initialize() async {
     tz.initializeTimeZones();
-    try {
-      final timeZoneName = await FlutterTimezone.getLocalTimezone();
-      tz.setLocalLocation(tz.getLocation(timeZoneName));
-    } catch (_) {
-      // Fall back to UTC if timezone detection fails
-    }
+    await _setLocalTimezone();
 
-    const android =
-        AndroidInitializationSettings('@mipmap/launcher_icon');
+    const android = AndroidInitializationSettings('@mipmap/launcher_icon');
     const ios = DarwinInitializationSettings(
       requestAlertPermission: false,
       requestBadgePermission: false,
@@ -36,38 +36,88 @@ class NotificationService {
     );
   }
 
+  /// Reads the device's IANA timezone ID via a native channel and sets tz.local.
+  /// Without this, tz.local defaults to UTC and all scheduled times would be
+  /// in UTC instead of the user's local time.
+  static Future<void> _setLocalTimezone() async {
+    try {
+      final name = await _tzChannel.invokeMethod<String>('getTimezone');
+      if (name != null) {
+        tz.setLocalLocation(tz.getLocation(name));
+        debugPrint('NotificationService: timezone set to $name');
+      } else {
+        debugPrint('NotificationService: timezone returned null — using UTC');
+      }
+    } catch (e) {
+      debugPrint('NotificationService: timezone detection failed → $e');
+    }
+  }
+
   static Future<bool> requestPermissions() async {
-    final android = _plugin.resolvePlatformSpecificImplementation<
-        AndroidFlutterLocalNotificationsPlugin>();
-    final ios = _plugin.resolvePlatformSpecificImplementation<
-        IOSFlutterLocalNotificationsPlugin>();
+    final android = _plugin
+        .resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin
+        >();
+    final ios = _plugin
+        .resolvePlatformSpecificImplementation<
+          IOSFlutterLocalNotificationsPlugin
+        >();
 
     bool granted = true;
     if (android != null) {
       final r1 = await android.requestNotificationsPermission();
-      await android.requestExactAlarmsPermission();
       granted = granted && (r1 ?? false);
     }
     if (ios != null) {
       final r2 = await ios.requestPermissions(
-          alert: true, badge: true, sound: true);
+        alert: true,
+        badge: true,
+        sound: true,
+      );
       granted = granted && (r2 ?? false);
     }
     return granted;
   }
 
+  /// Returns true if the app can schedule exact alarms.
+  /// On Android 12+, the user must grant "Alarms & Reminders" in system settings.
+  static Future<bool> canScheduleExactAlarms() async {
+    if (!Platform.isAndroid) return true;
+    final android = _plugin
+        .resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin
+        >();
+    return await android?.canScheduleExactNotifications() ?? false;
+  }
+
+  /// Opens the system "Alarms & Reminders" settings page for the user to grant
+  /// exact alarm permission (Android 12+).
+  static Future<void> openExactAlarmSettings() async {
+    final android = _plugin
+        .resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin
+        >();
+    await android?.requestExactAlarmsPermission();
+  }
+
   // ── Channel helpers ───────────────────────────────────────────────────────
 
   static NotificationDetails _details(
-      String channelId, String channelName, String channelDesc) {
+    String channelId,
+    String channelName,
+    String channelDesc,
+  ) {
     return NotificationDetails(
       android: AndroidNotificationDetails(
         channelId,
         channelName,
         channelDescription: channelDesc,
-        importance: Importance.high,
-        priority: Priority.high,
+        importance: Importance.max,
+        priority: Priority.max,
         icon: '@mipmap/launcher_icon',
+        playSound: true,
+        enableVibration: true,
+        enableLights: true,
       ),
       iOS: const DarwinNotificationDetails(
         presentAlert: true,
@@ -77,29 +127,31 @@ class NotificationService {
     );
   }
 
+  // Channel IDs use _v2 suffix to force fresh channel creation with max importance.
+  // Old _v1 channels cached by Android at Importance.high won't show heads-up banners.
   static NotificationDetails get _txnDetails => _details(
-        'spendwise_transactions',
-        'Transaction Reminders',
-        'Reminders to log your daily transactions',
-      );
+    'spendwise_transactions_v2',
+    'Transaction Reminders',
+    'Reminders to log your daily transactions',
+  );
 
   static NotificationDetails get _invDetails => _details(
-        'spendwise_investments',
-        'Investment Updates',
-        'Monthly reminder to update portfolio values',
-      );
+    'spendwise_investments_v2',
+    'Investment Updates',
+    'Monthly reminder to update portfolio values',
+  );
 
   static NotificationDetails get _loanDetails => _details(
-        'spendwise_loans',
-        'Loan EMI Reminders',
-        'Reminders before loan EMI due dates',
-      );
+    'spendwise_loans_v2',
+    'Loan EMI Reminders',
+    'Reminders before loan EMI due dates',
+  );
 
   static NotificationDetails get _cardDetails => _details(
-        'spendwise_cards',
-        'Credit Card Reminders',
-        'Reminders before credit card payment due dates',
-      );
+    'spendwise_cards_v2',
+    'Credit Card Reminders',
+    'Reminders before credit card payment due dates',
+  );
 
   // ── Cancel helpers ────────────────────────────────────────────────────────
 
@@ -139,29 +191,23 @@ class NotificationService {
   }) async {
     await cancelTransactions();
     if (daily) {
-      await _plugin.zonedSchedule(
-        _transactionBaseId,
-        '💳 Log Your Transactions',
-        'Don\'t forget to record today\'s expenses.',
-        _nextInstanceOfTime(hour, minute),
-        _txnDetails,
-        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
-        uiLocalNotificationDateInterpretation:
-            UILocalNotificationDateInterpretation.absoluteTime,
-        matchDateTimeComponents: DateTimeComponents.time,
+      await _schedule(
+        id: _transactionBaseId,
+        title: '💳 Log Your Transactions',
+        body: "Don't forget to record today's expenses.",
+        when: _nextInstanceOfTime(hour, minute),
+        details: _txnDetails,
+        repeat: DateTimeComponents.time,
       );
     } else {
       for (final day in daysOfWeek) {
-        await _plugin.zonedSchedule(
-          _transactionBaseId + day,
-          '💳 Log Your Transactions',
-          'Time to review and record your transactions.',
-          _nextWeekday(day, hour, minute),
-          _txnDetails,
-          androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
-          uiLocalNotificationDateInterpretation:
-              UILocalNotificationDateInterpretation.absoluteTime,
-          matchDateTimeComponents: DateTimeComponents.dayOfWeekAndTime,
+        await _schedule(
+          id: _transactionBaseId + day,
+          title: '💳 Log Your Transactions',
+          body: 'Time to review and record your transactions.',
+          when: _nextWeekday(day, hour, minute),
+          details: _txnDetails,
+          repeat: DateTimeComponents.dayOfWeekAndTime,
         );
       }
     }
@@ -175,16 +221,13 @@ class NotificationService {
     required int minute,
   }) async {
     await cancelInvestments();
-    await _plugin.zonedSchedule(
-      _investmentsId,
-      '📈 Update Your Investments',
-      'Review and update your portfolio values for this month.',
-      _nextDayOfMonth(dayOfMonth, hour, minute),
-      _invDetails,
-      androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
-      uiLocalNotificationDateInterpretation:
-          UILocalNotificationDateInterpretation.absoluteTime,
-      matchDateTimeComponents: DateTimeComponents.dayOfMonthAndTime,
+    await _schedule(
+      id: _investmentsId,
+      title: '📈 Update Your Investments',
+      body: 'Review and update your portfolio values for this month.',
+      when: _nextDayOfMonth(dayOfMonth, hour, minute),
+      details: _invDetails,
+      repeat: DateTimeComponents.dayOfMonthAndTime,
     );
   }
 
@@ -204,16 +247,14 @@ class NotificationService {
       final dueDay = loan.nextDueDate.day;
       int reminderDay = dueDay - daysBefore;
       if (reminderDay < 1) reminderDay = 1;
-      await _plugin.zonedSchedule(
-        _loansBaseId + i,
-        '🏦 EMI Due Soon: ${loan.name}',
-        '$currency${loan.emiAmount.toStringAsFixed(0)} EMI due in $daysBefore day${daysBefore != 1 ? 's' : ''}.',
-        _nextDayOfMonth(reminderDay, hour, minute),
-        _loanDetails,
-        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
-        uiLocalNotificationDateInterpretation:
-            UILocalNotificationDateInterpretation.absoluteTime,
-        matchDateTimeComponents: DateTimeComponents.dayOfMonthAndTime,
+      await _schedule(
+        id: _loansBaseId + i,
+        title: '🏦 EMI Due Soon: ${loan.name}',
+        body:
+            '$currency${loan.emiAmount.toStringAsFixed(0)} EMI due in $daysBefore day${daysBefore != 1 ? 's' : ''}.',
+        when: _nextDayOfMonth(reminderDay, hour, minute),
+        details: _loanDetails,
+        repeat: DateTimeComponents.dayOfMonthAndTime,
       );
     }
   }
@@ -234,17 +275,48 @@ class NotificationService {
       final dueDay = card.dueDate.day;
       int reminderDay = dueDay - daysBefore;
       if (reminderDay < 1) reminderDay = 1;
+      await _schedule(
+        id: _cardsBaseId + i,
+        title: '💳 Card Payment Due Soon: ${card.name}',
+        body:
+            'Payment of $currency${card.outstandingAmount.toStringAsFixed(0)} due in $daysBefore day${daysBefore != 1 ? 's' : ''}.',
+        when: _nextDayOfMonth(reminderDay, hour, minute),
+        details: _cardDetails,
+        repeat: DateTimeComponents.dayOfMonthAndTime,
+      );
+    }
+  }
+
+  // ── Private schedule helper ───────────────────────────────────────────────
+
+  /// Schedules a repeating zoned notification. Uses exact alarms if permitted,
+  /// otherwise falls back to inexact (fires within a window — acceptable for
+  /// reminders). Catches and logs any scheduling errors instead of crashing.
+  static Future<void> _schedule({
+    required int id,
+    required String title,
+    required String body,
+    required tz.TZDateTime when,
+    required NotificationDetails details,
+    required DateTimeComponents repeat,
+  }) async {
+    try {
+      final canExact = await canScheduleExactAlarms();
       await _plugin.zonedSchedule(
-        _cardsBaseId + i,
-        '💳 Card Payment Due Soon: ${card.name}',
-        'Payment of $currency${card.outstandingAmount.toStringAsFixed(0)} due in $daysBefore day${daysBefore != 1 ? 's' : ''}.',
-        _nextDayOfMonth(reminderDay, hour, minute),
-        _cardDetails,
-        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+        id,
+        title,
+        body,
+        when,
+        details,
+        androidScheduleMode: canExact
+            ? AndroidScheduleMode.exactAllowWhileIdle
+            : AndroidScheduleMode.inexactAllowWhileIdle,
         uiLocalNotificationDateInterpretation:
             UILocalNotificationDateInterpretation.absoluteTime,
-        matchDateTimeComponents: DateTimeComponents.dayOfMonthAndTime,
+        matchDateTimeComponents: repeat,
       );
+    } catch (e) {
+      debugPrint('NotificationService: schedule failed id=$id → $e');
     }
   }
 
@@ -254,6 +326,9 @@ class NotificationService {
     final now = tz.TZDateTime.now(tz.local);
     var t = tz.TZDateTime(tz.local, now.year, now.month, now.day, hour, minute);
     if (t.isBefore(now)) t = t.add(const Duration(days: 1));
+    // debugPrint(
+    //   'NotificationService: scheduling daily at $t (tz=${tz.local.name}, now=$now)',
+    // );
     return t;
   }
 
