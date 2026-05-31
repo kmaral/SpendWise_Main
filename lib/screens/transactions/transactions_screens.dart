@@ -1011,22 +1011,11 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                         Icon(a.icon, size: 20, color: a.color),
                         const SizedBox(width: 8),
                         Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(a.name, overflow: TextOverflow.ellipsis),
-                              if (linkedCard != null &&
-                                  linkedCard.id.isNotEmpty)
-                                Text(
-                                  linkedCard.name,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    color: Colors.grey[600],
-                                  ),
-                                ),
-                            ],
+                          child: Text(
+                            linkedCard != null && linkedCard.id.isNotEmpty
+                                ? '${a.name}  ·  ${linkedCard.name}'
+                                : a.name,
+                            overflow: TextOverflow.ellipsis,
                           ),
                         ),
                       ],
@@ -1052,23 +1041,9 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                             ),
                             const SizedBox(width: 8),
                             Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(
-                                    card.name,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                  Text(
-                                    'Credit Card',
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      color: Colors.grey[600],
-                                    ),
-                                  ),
-                                ],
+                              child: Text(
+                                card.name,
+                                overflow: TextOverflow.ellipsis,
                               ),
                             ),
                           ],
@@ -1088,20 +1063,9 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                         ),
                         const SizedBox(width: 8),
                         Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(loan.name, overflow: TextOverflow.ellipsis),
-                              Text(
-                                'Loan',
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  color: Colors.grey[600],
-                                ),
-                              ),
-                            ],
+                          child: Text(
+                            loan.name,
+                            overflow: TextOverflow.ellipsis,
                           ),
                         ),
                       ],
@@ -1191,23 +1155,9 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                           ),
                           const SizedBox(width: 8),
                           Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  loan.name,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                                Text(
-                                  'Loan Payment',
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    color: Colors.grey[600],
-                                  ),
-                                ),
-                              ],
+                            child: Text(
+                              loan.name,
+                              overflow: TextOverflow.ellipsis,
                             ),
                           ),
                         ],
@@ -1718,22 +1668,11 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                         Icon(a.icon, size: 20, color: a.color),
                         const SizedBox(width: 8),
                         Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(a.name, overflow: TextOverflow.ellipsis),
-                              if (linkedCard != null &&
-                                  linkedCard.id.isNotEmpty)
-                                Text(
-                                  linkedCard.name,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    color: Colors.grey[600],
-                                  ),
-                                ),
-                            ],
+                          child: Text(
+                            linkedCard != null && linkedCard.id.isNotEmpty
+                                ? '${a.name}  ·  ${linkedCard.name}'
+                                : a.name,
+                            overflow: TextOverflow.ellipsis,
                           ),
                         ),
                       ],
@@ -1759,23 +1698,9 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                             ),
                             const SizedBox(width: 8),
                             Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(
-                                    card.name,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                  Text(
-                                    'Credit Card',
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      color: Colors.grey[600],
-                                    ),
-                                  ),
-                                ],
+                              child: Text(
+                                card.name,
+                                overflow: TextOverflow.ellipsis,
                               ),
                             ),
                           ],
@@ -1795,20 +1720,9 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                         ),
                         const SizedBox(width: 8),
                         Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(loan.name, overflow: TextOverflow.ellipsis),
-                              Text(
-                                'Loan',
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  color: Colors.grey[600],
-                                ),
-                              ),
-                            ],
+                          child: Text(
+                            loan.name,
+                            overflow: TextOverflow.ellipsis,
                           ),
                         ),
                       ],
@@ -1894,23 +1808,9 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                           ),
                           const SizedBox(width: 8),
                           Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  loan.name,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                                Text(
-                                  'Loan Payment',
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    color: Colors.grey[600],
-                                  ),
-                                ),
-                              ],
+                            child: Text(
+                              loan.name,
+                              overflow: TextOverflow.ellipsis,
                             ),
                           ),
                         ],
