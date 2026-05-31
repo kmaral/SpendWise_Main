@@ -12,8 +12,6 @@ import 'dashboard/dashboard_skeleton.dart';
 import 'loans/loans_screens.dart';
 import 'payment_methods/payment_methods_screens.dart';
 import 'reports/reports_screen.dart';
-import 'settings/profile_screen.dart';
-import 'settings/settings_screen.dart';
 import 'transactions/transactions_screens.dart';
 import 'upi/upi_reports_screen.dart';
 import 'dashboard/net_worth_screen.dart';
@@ -234,7 +232,12 @@ class _MainScreenState extends State<MainScreen> {
           children: [
             const Text(
               'SpendWise',
-              style: TextStyle(fontWeight: FontWeight.bold, letterSpacing: 0.5),
+              style: TextStyle(
+                fontWeight: FontWeight.bold,
+                letterSpacing: 0.5,
+                color: Colors.white,
+                fontSize: 20,
+              ),
             ),
             const SizedBox(width: 8),
           ],
@@ -268,11 +271,6 @@ class _MainScreenState extends State<MainScreen> {
         child: NavigationBar(
           selectedIndex: _selectedIndex,
           onDestinationSelected: (i) => setState(() => _selectedIndex = i),
-          backgroundColor: Theme.of(context).colorScheme.surface,
-          indicatorColor: Theme.of(context).colorScheme.primaryContainer,
-          elevation: 0,
-          height: 65,
-          labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
           destinations: const [
             NavigationDestination(
               icon: Icon(Icons.dashboard_outlined),
@@ -370,8 +368,18 @@ class _MainScreenState extends State<MainScreen> {
                   'SpendWise',
                   style: TextStyle(
                     color: Colors.white,
-                    fontSize: 24,
+                    fontSize: 22,
                     fontWeight: FontWeight.bold,
+                    letterSpacing: 0.5,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  'Smart Finance Tracker',
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.75),
+                    fontSize: 12,
+                    fontWeight: FontWeight.w400,
                   ),
                 ),
               ],
