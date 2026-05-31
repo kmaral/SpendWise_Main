@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../screens/auth/security_screens.dart';
 import '../screens/main_screen.dart';
 import '../screens/splash_screen.dart';
 
@@ -12,15 +13,50 @@ class SpendWiseApp extends StatefulWidget {
   State<SpendWiseApp> createState() => _SpendWiseAppState();
 }
 
-class _SpendWiseAppState extends State<SpendWiseApp> {
-  ThemeMode _themeMode = ThemeMode.light;
+class _SpendWiseAppState extends State<SpendWiseApp>
+    with WidgetsBindingObserver {
+  ThemeMode _themeMode = ThemeMode.system;
   String _currency = '₹';
   bool _showSplash = true;
+  bool _securityEnabled = false;
+  bool _authenticated = false;
+  DateTime? _ignoreLifecycleUntil;
+  AppLifecycleState _lifecycleState = AppLifecycleState.resumed;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadInitial();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _lifecycleState = state;
+    final ignoreUntil = _ignoreLifecycleUntil;
+    final ignoringLifecycle =
+        ignoreUntil != null && DateTime.now().isBefore(ignoreUntil);
+
+    if (ignoringLifecycle) {
+      return;
+    }
+
+    if (state == AppLifecycleState.inactive) {
+      _lockIfStillInactive();
+      return;
+    }
+
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      _lockIfSecurityEnabled();
+    }
   }
 
   Future<void> _loadInitial() async {
@@ -30,10 +66,15 @@ class _SpendWiseAppState extends State<SpendWiseApp> {
       Future.delayed(const Duration(milliseconds: 3500)),
     ]);
     final prefs = await prefsLoad;
+    final securityEnabled =
+        prefs.getBool(SecurityPreferences.enabledKey) ?? false;
+    final savedThemeIndex = prefs.getInt('themeMode') ?? ThemeMode.system.index;
     if (mounted) {
       setState(() {
-        _themeMode = ThemeMode.values[prefs.getInt('themeMode') ?? 0];
+        _themeMode = _themeModeFromIndex(savedThemeIndex);
         _currency = prefs.getString('currency') ?? '₹';
+        _securityEnabled = securityEnabled;
+        _authenticated = !securityEnabled;
         _showSplash = false;
       });
     }
@@ -41,18 +82,58 @@ class _SpendWiseAppState extends State<SpendWiseApp> {
 
   Future<void> _loadSettings() async {
     final prefs = await SharedPreferences.getInstance();
+    final securityEnabled =
+        prefs.getBool(SecurityPreferences.enabledKey) ?? false;
+    final savedThemeIndex = prefs.getInt('themeMode') ?? ThemeMode.system.index;
     if (mounted) {
       setState(() {
-        _themeMode = ThemeMode.values[prefs.getInt('themeMode') ?? 0];
+        _themeMode = _themeModeFromIndex(savedThemeIndex);
         _currency = prefs.getString('currency') ?? '₹';
+        _securityEnabled = securityEnabled;
       });
     }
+  }
+
+  void _handleAuthenticated() {
+    _ignoreLifecycleUntil = DateTime.now().add(const Duration(seconds: 2));
+    setState(() => _authenticated = true);
+  }
+
+  Future<void> _lockIfSecurityEnabled() async {
+    final enabled = await SecurityPreferences.isEnabled();
+    if (!mounted) return;
+    if (_showSplash || !_authenticated) {
+      setState(() => _securityEnabled = enabled);
+      return;
+    }
+    setState(() {
+      _securityEnabled = enabled;
+      if (enabled) {
+        _authenticated = false;
+      }
+    });
+  }
+
+  Future<void> _lockIfStillInactive() async {
+    await Future<void>.delayed(const Duration(milliseconds: 700));
+    if (!mounted || _lifecycleState != AppLifecycleState.inactive) return;
+
+    final ignoreUntil = _ignoreLifecycleUntil;
+    if (ignoreUntil != null && DateTime.now().isBefore(ignoreUntil)) return;
+
+    await _lockIfSecurityEnabled();
+  }
+
+  ThemeMode _themeModeFromIndex(int index) {
+    return ThemeMode.values[index.clamp(0, ThemeMode.values.length - 1)];
   }
 
   static ThemeData _buildTheme(Brightness brightness) {
     final isDark = brightness == Brightness.dark;
     final scheme = ColorScheme.fromSeed(
-      seedColor: const Color(0xFF4F46E5), // Indigo — professional finance brand color
+      seedColor: const Color(
+        0xFF4F46E5,
+      ), // Indigo — professional finance brand color
       brightness: brightness,
     );
     return ThemeData(
@@ -78,11 +159,10 @@ class _SpendWiseAppState extends State<SpendWiseApp> {
         systemOverlayStyle: SystemUiOverlayStyle(
           statusBarColor: Colors.transparent,
           statusBarIconBrightness: Brightness.light,
-          systemNavigationBarColor: isDark
-              ? scheme.surface
-              : scheme.surface,
-          systemNavigationBarIconBrightness:
-              isDark ? Brightness.light : Brightness.dark,
+          systemNavigationBarColor: isDark ? scheme.surface : scheme.surface,
+          systemNavigationBarIconBrightness: isDark
+              ? Brightness.light
+              : Brightness.dark,
         ),
       ),
 
@@ -110,10 +190,7 @@ class _SpendWiseAppState extends State<SpendWiseApp> {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(12),
           ),
-          textStyle: const TextStyle(
-            fontWeight: FontWeight.w600,
-            fontSize: 15,
-          ),
+          textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
         ),
       ),
       filledButtonTheme: FilledButtonThemeData(
@@ -122,10 +199,7 @@ class _SpendWiseAppState extends State<SpendWiseApp> {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(12),
           ),
-          textStyle: const TextStyle(
-            fontWeight: FontWeight.w600,
-            fontSize: 15,
-          ),
+          textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
@@ -134,10 +208,7 @@ class _SpendWiseAppState extends State<SpendWiseApp> {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(12),
           ),
-          textStyle: const TextStyle(
-            fontWeight: FontWeight.w600,
-            fontSize: 15,
-          ),
+          textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
         ),
       ),
       textButtonTheme: TextButtonThemeData(
@@ -145,10 +216,7 @@ class _SpendWiseAppState extends State<SpendWiseApp> {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(10),
           ),
-          textStyle: const TextStyle(
-            fontWeight: FontWeight.w600,
-            fontSize: 14,
-          ),
+          textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
         ),
       ),
 
@@ -182,8 +250,10 @@ class _SpendWiseAppState extends State<SpendWiseApp> {
           borderRadius: BorderRadius.circular(12),
           borderSide: BorderSide(color: scheme.error, width: 2),
         ),
-        contentPadding:
-            const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 16,
+          vertical: 14,
+        ),
         labelStyle: TextStyle(
           fontSize: 14,
           color: isDark
@@ -201,18 +271,14 @@ class _SpendWiseAppState extends State<SpendWiseApp> {
       floatingActionButtonTheme: FloatingActionButtonThemeData(
         elevation: 3,
         highlightElevation: 6,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
-        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       ),
 
       // ── Chips ───────────────────────────────────────────────────────────────
       chipTheme: ChipThemeData(
         elevation: 0,
         pressElevation: 0,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(8),
-        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       ),
 
@@ -267,18 +333,14 @@ class _SpendWiseAppState extends State<SpendWiseApp> {
       // ── SnackBar ────────────────────────────────────────────────────────────
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         elevation: 4,
       ),
 
       // ── Dialog ──────────────────────────────────────────────────────────────
       dialogTheme: DialogThemeData(
         elevation: 0,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
         titleTextStyle: TextStyle(
           fontSize: 18,
           fontWeight: FontWeight.bold,
@@ -335,8 +397,23 @@ class _SpendWiseAppState extends State<SpendWiseApp> {
       debugShowCheckedModeBanner: false,
       home: AnimatedSwitcher(
         duration: const Duration(milliseconds: 400),
+        layoutBuilder: (currentChild, previousChildren) {
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              for (final child in previousChildren)
+                Positioned.fill(child: child),
+              if (currentChild != null) Positioned.fill(child: currentChild),
+            ],
+          );
+        },
         child: _showSplash
             ? const SplashScreen(key: ValueKey('splash'))
+            : _securityEnabled && !_authenticated
+            ? AppLockScreen(
+                key: const ValueKey('lock'),
+                onAuthenticated: _handleAuthenticated,
+              )
             : MainScreen(
                 key: const ValueKey('main'),
                 currency: _currency,

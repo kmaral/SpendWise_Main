@@ -59,7 +59,7 @@ class Transaction {
     'amount': amount,
     'category': category,
     'type': normalizeType(type),
-    'date': date.toIso8601String().split('T')[0], // Store as date only
+    'date': date.toIso8601String(), // Store full date AND time
     'createdAt': createdAt.toIso8601String(),
     'updatedAt': updatedAt.toIso8601String(),
     'upiId': upiId,

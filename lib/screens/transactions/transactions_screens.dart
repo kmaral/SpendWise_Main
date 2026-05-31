@@ -152,7 +152,13 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> {
         .fold<double>(0, (sum, t) => sum + t.amount);
     final monthBalance = monthIncome - monthExpense;
 
-    filtered.sort((a, b) => b.date.compareTo(a.date));
+    // Sort by date+time (newest first); fall back to createdAt for ties
+    // (e.g. older records saved at midnight with no time component).
+    filtered.sort((a, b) {
+      final byDate = b.date.compareTo(a.date);
+      if (byDate != 0) return byDate;
+      return b.createdAt.compareTo(a.createdAt);
+    });
 
     return Column(
       children: [
@@ -409,7 +415,7 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> {
                         subtitle: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(DateFormat('dd MMM yyyy').format(t.date)),
+                            Text(DateFormat('dd MMM yyyy · hh:mm a').format(t.date)),
                             if (account != null)
                               Row(
                                 children: [
@@ -901,6 +907,11 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
     }
   }
 
+  Widget _buildDateTimeRow() => _DateTimePickerRow(
+        date: _date,
+        onChanged: (d) => setState(() => _date = d),
+      );
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -1214,20 +1225,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                 onChanged: (v) => setState(() => _selectedPaymentMethodId = v),
               ),
             if (_type != 'transfer') const SizedBox(height: 16),
-            ListTile(
-              title: const Text('Date'),
-              subtitle: Text(DateFormat('dd MMM yyyy').format(_date)),
-              trailing: const Icon(Icons.calendar_today),
-              onTap: () async {
-                final date = await showDatePicker(
-                  context: context,
-                  initialDate: _date,
-                  firstDate: DateTime(2000),
-                  lastDate: DateTime(DateTime.now().year + 10),
-                );
-                if (date != null) setState(() => _date = date);
-              },
-            ),
+            _buildDateTimeRow(),
             const SizedBox(height: 16),
             TextFormField(
               controller: _notesCtrl,
@@ -1579,6 +1577,11 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
     }
   }
 
+  Widget _buildDateTimeRow() => _DateTimePickerRow(
+        date: _date,
+        onChanged: (d) => setState(() => _date = d),
+      );
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -1892,20 +1895,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                 onChanged: (v) => setState(() => _selectedPaymentMethodId = v),
               ),
             if (_type != 'transfer') const SizedBox(height: 16),
-            ListTile(
-              title: const Text('Date'),
-              subtitle: Text(DateFormat('dd MMM yyyy').format(_date)),
-              trailing: const Icon(Icons.calendar_today),
-              onTap: () async {
-                final date = await showDatePicker(
-                  context: context,
-                  initialDate: _date,
-                  firstDate: DateTime(2000),
-                  lastDate: DateTime(DateTime.now().year + 10),
-                );
-                if (date != null) setState(() => _date = date);
-              },
-            ),
+            _buildDateTimeRow(),
             const SizedBox(height: 16),
             TextFormField(
               controller: _notesCtrl,
@@ -2274,5 +2264,137 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
       ]);
       if (mounted) Navigator.pop(context);
     }
+  }
+}
+
+// ── Shared Date + Time picker row ─────────────────────────────────────────────
+
+class _DateTimePickerRow extends StatelessWidget {
+  final DateTime date;
+  final ValueChanged<DateTime> onChanged;
+
+  const _DateTimePickerRow({required this.date, required this.onChanged});
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Row(
+      children: [
+        // Date
+        Expanded(
+          child: _PickerTile(
+            icon: Icons.calendar_today,
+            label: 'Date',
+            value: DateFormat('dd MMM yyyy').format(date),
+            color: cs.primary,
+            onTap: () async {
+              final picked = await showDatePicker(
+                context: context,
+                initialDate: date,
+                firstDate: DateTime(2000),
+                lastDate: DateTime(DateTime.now().year + 10),
+              );
+              if (picked != null) {
+                // Keep the existing time component
+                onChanged(DateTime(
+                  picked.year,
+                  picked.month,
+                  picked.day,
+                  date.hour,
+                  date.minute,
+                ));
+              }
+            },
+          ),
+        ),
+        const SizedBox(width: 12),
+        // Time
+        Expanded(
+          child: _PickerTile(
+            icon: Icons.access_time,
+            label: 'Time',
+            value: DateFormat('hh:mm a').format(date),
+            color: cs.secondary,
+            onTap: () async {
+              final picked = await showTimePicker(
+                context: context,
+                initialTime: TimeOfDay.fromDateTime(date),
+              );
+              if (picked != null) {
+                // Keep the existing date component
+                onChanged(DateTime(
+                  date.year,
+                  date.month,
+                  date.day,
+                  picked.hour,
+                  picked.minute,
+                ));
+              }
+            },
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _PickerTile extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final String value;
+  final Color color;
+  final VoidCallback onTap;
+
+  const _PickerTile({
+    required this.icon,
+    required this.label,
+    required this.value,
+    required this.color,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: cs.outlineVariant),
+        ),
+        child: Row(
+          children: [
+            Icon(icon, size: 18, color: color),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: cs.onSurface.withValues(alpha: 0.55),
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    value,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                    ),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }

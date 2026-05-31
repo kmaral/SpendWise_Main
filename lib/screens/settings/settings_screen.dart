@@ -1,25 +1,35 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../data/data_manager.dart';
 import '../../models/models.dart';
 import '../../utils/excel_helper.dart';
+import '../auth/security_screens.dart';
 
 class SettingsScreen extends StatefulWidget {
   final String currency;
+  final VoidCallback? onSettingsChanged;
 
-  const SettingsScreen({super.key, required this.currency});
+  const SettingsScreen({
+    super.key,
+    required this.currency,
+    this.onSettingsChanged,
+  });
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
+  static const String _fallbackAppVersion = '1.1.1+18';
+
   late String _currency;
-  ThemeMode _themeMode = ThemeMode.light;
+  ThemeMode _themeMode = ThemeMode.system;
   String _dateFormat = 'DD/MM/YYYY';
   String _language = 'English';
-  bool _pushNotifications = true;
+  String _appVersion = '';
   int _selectedYear = DateTime.now().year;
   String _selectedMonth = 'All months';
   List<Transaction> _transactions = [];
@@ -33,19 +43,33 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Future<void> _load() async {
     final prefs = await SharedPreferences.getInstance();
+    final appVersion = await _loadAppVersion();
     final transactions = await DataManager.getTransactions();
     final transactionYears = _getTransactionYears(transactions);
+    final savedThemeIndex = prefs.getInt('themeMode') ?? ThemeMode.system.index;
     if (!mounted) return;
     setState(() {
-      _themeMode = ThemeMode.values[prefs.getInt('themeMode') ?? 0];
+      _themeMode = ThemeMode
+          .values[savedThemeIndex.clamp(0, ThemeMode.values.length - 1)];
       _dateFormat = prefs.getString('dateFormat') ?? 'DD/MM/YYYY';
       _language = prefs.getString('language') ?? 'English';
-      _pushNotifications = prefs.getBool('pushNotifications') ?? true;
+      _appVersion = appVersion;
       _transactions = transactions;
       if (!transactionYears.contains(_selectedYear)) {
         _selectedYear = transactionYears.first;
       }
     });
+  }
+
+  Future<String> _loadAppVersion() async {
+    try {
+      final packageInfo = await PackageInfo.fromPlatform();
+      return '${packageInfo.version}+${packageInfo.buildNumber}';
+    } on MissingPluginException {
+      return _fallbackAppVersion;
+    } on PlatformException {
+      return _fallbackAppVersion;
+    }
   }
 
   Future<void> _exportToExcel() async {
@@ -360,7 +384,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Settings'), elevation: 0),
+      appBar: AppBar(
+        title: const Text('Settings'),
+        elevation: 0,
+        flexibleSpace: Container(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              colors: [
+                Theme.of(context).colorScheme.primary,
+                Theme.of(context).colorScheme.secondary,
+              ],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
+          ),
+        ),
+      ),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -379,156 +418,45 @@ class _SettingsScreenState extends State<SettingsScreen> {
               _buildSettingTile(
                 title: 'Theme',
                 subtitle: 'Select your preferred theme',
-                value: _themeMode == ThemeMode.light
+                value: _themeMode == ThemeMode.system
                     ? 'System'
                     : _themeMode == ThemeMode.dark
                     ? 'Dark'
                     : 'Light',
-                onTap: () async {
-                  final result = await showDialog<ThemeMode>(
-                    context: context,
-                    builder: (context) => SimpleDialog(
-                      title: const Text('Select Theme'),
-                      children: [
-                        SimpleDialogOption(
-                          onPressed: () =>
-                              Navigator.pop(context, ThemeMode.system),
-                          child: const Text('System'),
-                        ),
-                        SimpleDialogOption(
-                          onPressed: () =>
-                              Navigator.pop(context, ThemeMode.light),
-                          child: const Text('Light'),
-                        ),
-                        SimpleDialogOption(
-                          onPressed: () =>
-                              Navigator.pop(context, ThemeMode.dark),
-                          child: const Text('Dark'),
-                        ),
-                      ],
-                    ),
-                  );
-                  if (result != null) {
-                    final prefs = await SharedPreferences.getInstance();
-                    await prefs.setInt('themeMode', result.index);
-                    setState(() => _themeMode = result);
-                  }
-                },
+                onTap: _pickTheme,
               ),
             ],
           ),
           const SizedBox(height: 16),
 
-          // Regional Settings Section
+          // Security Section
           _buildSectionCard(
-            icon: Icons.language,
-            title: 'Regional Settings',
-            subtitle: 'Configure regional preferences',
+            icon: Icons.security,
+            title: 'Security',
+            subtitle: 'Protect access to your app',
             children: [
-              _buildSettingTile(
-                title: 'Currency',
-                subtitle: 'Your default currency',
-                value: _currency,
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(
+                  Icons.lock_outline,
+                  color: Theme.of(context).colorScheme.primary,
+                ),
+                title: const Text(
+                  'App Lock',
+                  style: TextStyle(fontWeight: FontWeight.w500),
+                ),
+                subtitle: Text(
+                  'Configure PIN and biometric authentication',
+                  style: TextStyle(fontSize: 12, color: Colors.grey[600]),
+                ),
+                trailing: const Icon(Icons.chevron_right),
                 onTap: () async {
-                  final result = await showDialog<String>(
-                    context: context,
-                    builder: (context) => SimpleDialog(
-                      title: const Text('Select Currency'),
-                      children:
-                          [
-                                {'symbol': '₹', 'name': '₹ INR'},
-                                {'symbol': '\$', 'name': '\$ USD'},
-                                {'symbol': '€', 'name': '€ EUR'},
-                                {'symbol': '£', 'name': '£ GBP'},
-                                {'symbol': '¥', 'name': '¥ JPY'},
-                              ]
-                              .map(
-                                (c) => SimpleDialogOption(
-                                  onPressed: () =>
-                                      Navigator.pop(context, c['symbol']),
-                                  child: Text(c['name']!),
-                                ),
-                              )
-                              .toList(),
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const SecuritySettingsScreen(),
                     ),
                   );
-                  if (result != null) {
-                    final prefs = await SharedPreferences.getInstance();
-                    await prefs.setString('currency', result);
-                    setState(() => _currency = result);
-                  }
-                },
-              ),
-              _buildSettingTile(
-                title: 'Date Format',
-                subtitle: 'How dates are displayed',
-                value: _dateFormat,
-                onTap: () async {
-                  final result = await showDialog<String>(
-                    context: context,
-                    builder: (context) => SimpleDialog(
-                      title: const Text('Select Date Format'),
-                      children: ['DD/MM/YYYY', 'MM/DD/YYYY', 'YYYY-MM-DD']
-                          .map(
-                            (format) => SimpleDialogOption(
-                              onPressed: () => Navigator.pop(context, format),
-                              child: Text(format),
-                            ),
-                          )
-                          .toList(),
-                    ),
-                  );
-                  if (result != null) {
-                    final prefs = await SharedPreferences.getInstance();
-                    await prefs.setString('dateFormat', result);
-                    setState(() => _dateFormat = result);
-                  }
-                },
-              ),
-              _buildSettingTile(
-                title: 'Language',
-                subtitle: 'Interface language',
-                value: _language,
-                onTap: () async {
-                  final result = await showDialog<String>(
-                    context: context,
-                    builder: (context) => SimpleDialog(
-                      title: const Text('Select Language'),
-                      children: ['English', 'Hindi', 'Spanish', 'French']
-                          .map(
-                            (lang) => SimpleDialogOption(
-                              onPressed: () => Navigator.pop(context, lang),
-                              child: Text(lang),
-                            ),
-                          )
-                          .toList(),
-                    ),
-                  );
-                  if (result != null) {
-                    final prefs = await SharedPreferences.getInstance();
-                    await prefs.setString('language', result);
-                    setState(() => _language = result);
-                  }
-                },
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-
-          // Notifications Section
-          _buildSectionCard(
-            icon: Icons.notifications,
-            title: 'Notifications',
-            subtitle: 'Manage notification preferences',
-            children: [
-              _buildSwitchTile(
-                title: 'Push Notifications',
-                subtitle: 'Receive alerts and reminders',
-                value: _pushNotifications,
-                onChanged: (value) async {
-                  final prefs = await SharedPreferences.getInstance();
-                  await prefs.setBool('pushNotifications', value);
-                  setState(() => _pushNotifications = value);
                 },
               ),
             ],
@@ -868,12 +796,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
                 const SizedBox(height: 12),
                 const Text(
-                  'SpendWise - Expense Manager',
+                  'SpendWise - Smart Finance Tracker',
                   style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'Version 2.0.0',
+                  _appVersion.isEmpty
+                      ? 'Version loading...'
+                      : 'Version $_appVersion',
                   style: TextStyle(color: Colors.grey[600], fontSize: 12),
                 ),
                 const SizedBox(height: 4),
@@ -890,18 +820,99 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
+  Future<void> _pickTheme() async {
+    final cs = Theme.of(context).colorScheme;
+    final result = await showModalBottomSheet<ThemeMode>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) {
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+                child: Text(
+                  'Select Theme',
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+              ),
+              _themeOption(
+                ThemeMode.system,
+                Icons.brightness_auto,
+                'System',
+                'Follow your device setting',
+                cs,
+              ),
+              _themeOption(
+                ThemeMode.light,
+                Icons.light_mode,
+                'Light',
+                'Bright theme for daytime',
+                cs,
+              ),
+              _themeOption(
+                ThemeMode.dark,
+                Icons.dark_mode,
+                'Dark',
+                'Dim theme for low light',
+                cs,
+              ),
+              const SizedBox(height: 8),
+            ],
+          ),
+        );
+      },
+    );
+    if (result != null) {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt('themeMode', result.index);
+      setState(() => _themeMode = result);
+      widget.onSettingsChanged?.call();
+    }
+  }
+
+  Widget _themeOption(
+    ThemeMode mode,
+    IconData icon,
+    String title,
+    String subtitle,
+    ColorScheme cs,
+  ) {
+    final selected = _themeMode == mode;
+    return ListTile(
+      leading: Container(
+        padding: const EdgeInsets.all(8),
+        decoration: BoxDecoration(
+          color: selected ? cs.primaryContainer : cs.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Icon(icon, color: selected ? cs.primary : cs.onSurfaceVariant),
+      ),
+      title: Text(
+        title,
+        style: TextStyle(
+          fontWeight: selected ? FontWeight.bold : FontWeight.w500,
+        ),
+      ),
+      subtitle: Text(subtitle, style: const TextStyle(fontSize: 12)),
+      trailing: selected
+          ? Icon(Icons.check_circle, color: cs.primary)
+          : Icon(Icons.circle_outlined,
+              color: cs.onSurface.withValues(alpha: 0.3)),
+      onTap: () => Navigator.pop(context, mode),
+    );
+  }
+
   Widget _buildSectionCard({
     required IconData icon,
     required String title,
     required String subtitle,
     required List<Widget> children,
   }) {
+    final cs = Theme.of(context).colorScheme;
     return Card(
-      elevation: 0,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: Colors.grey.withOpacity(0.2)),
-      ),
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
@@ -909,8 +920,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
           children: [
             Row(
               children: [
-                Icon(icon, size: 20),
-                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.all(7),
+                  decoration: BoxDecoration(
+                    color: cs.primaryContainer,
+                    borderRadius: BorderRadius.circular(9),
+                  ),
+                  child: Icon(icon, size: 18, color: cs.primary),
+                ),
+                const SizedBox(width: 10),
                 Text(
                   title,
                   style: const TextStyle(
@@ -921,11 +939,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ],
             ),
             const SizedBox(height: 4),
-            Text(
-              subtitle,
-              style: TextStyle(fontSize: 12, color: Colors.grey[600]),
+            Padding(
+              padding: const EdgeInsets.only(left: 2),
+              child: Text(
+                subtitle,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: cs.onSurface.withValues(alpha: 0.55),
+                ),
+              ),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 12),
             ...children,
           ],
         ),

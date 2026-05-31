@@ -18,6 +18,7 @@ import 'dashboard/net_worth_screen.dart';
 import 'investments/investments_screen.dart';
 import 'reports/payment_method_report_screen.dart';
 import 'settings/notification_settings_screen.dart';
+import 'settings/settings_screen.dart';
 
 class MainScreen extends StatefulWidget {
   final String currency;
@@ -570,6 +571,28 @@ class _MainScreenState extends State<MainScreen> {
                   ),
                 ),
               );
+            },
+          ),
+          ListTile(
+            leading: Icon(
+              Icons.settings,
+              color: Theme.of(context).colorScheme.primary,
+            ),
+            title: const Text('Settings'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () async {
+              Navigator.pop(context);
+              await Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (context) => SettingsScreen(
+                    currency: widget.currency,
+                    onSettingsChanged: widget.onSettingsChanged,
+                  ),
+                ),
+              );
+              widget.onSettingsChanged();
+              _loadData();
             },
           ),
           // ListTile(
