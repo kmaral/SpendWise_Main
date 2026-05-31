@@ -685,6 +685,79 @@ class DataManager {
     ),
   ];
 
+  // Investments
+  static Future<List<Investment>> getInvestments() async {
+    if (_useFirebase) {
+      try {
+        return await FirebaseService.getInvestments();
+      } catch (e) {
+        print('Firebase error, falling back to local storage: $e');
+        _useFirebase = false;
+      }
+    }
+    final prefs = await SharedPreferences.getInstance();
+    final data = prefs.getString('investments');
+    if (data == null) return [];
+    return (json.decode(data) as List)
+        .map((e) => Investment.fromJson(e))
+        .toList();
+  }
+
+  static Future<void> saveInvestment(Investment investment) async {
+    if (_useFirebase) {
+      try {
+        await FirebaseService.saveInvestment(investment);
+        return;
+      } catch (e) {
+        print('Firebase error, falling back to local storage: $e');
+        _useFirebase = false;
+      }
+    }
+    final investments = await getInvestments();
+    final index = investments.indexWhere((i) => i.id == investment.id);
+    if (index >= 0) {
+      investments[index] = investment;
+    } else {
+      investments.add(investment);
+    }
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      'investments',
+      json.encode(investments.map((e) => e.toJson()).toList()),
+    );
+  }
+
+  static Future<void> deleteInvestment(String id) async {
+    if (_useFirebase) {
+      try {
+        await FirebaseService.deleteInvestment(id);
+        return;
+      } catch (e) {
+        print('Firebase error, falling back to local storage: $e');
+        _useFirebase = false;
+      }
+    }
+    final investments = await getInvestments();
+    investments.removeWhere((i) => i.id == id);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      'investments',
+      json.encode(investments.map((e) => e.toJson()).toList()),
+    );
+  }
+
+  static Stream<List<Investment>>? watchInvestments() {
+    if (_useFirebase) {
+      try {
+        return FirebaseService.watchInvestments();
+      } catch (e) {
+        print('Firebase streaming error: $e');
+        return null;
+      }
+    }
+    return null;
+  }
+
   // User Profile Management
   static Future<UserProfile?> getUserProfile(String userId) async {
     if (_useFirebase) {

@@ -326,67 +326,15 @@ class _UpiReportsScreenState extends State<UpiReportsScreen> {
 
   Future<DateTime?> _showMonthYearPicker(
       BuildContext context, DateTime initialDate) async {
-    int selectedYear = initialDate.year;
-    int selectedMonth = initialDate.month;
-    final currentYear = DateTime.now().year;
-
-    return showDialog<DateTime>(
+    final date = await showDatePicker(
       context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setState) => AlertDialog(
-          title: const Text('Select Month and Year'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              DropdownButtonFormField<int>(
-                initialValue: selectedYear,
-                decoration: const InputDecoration(
-                  labelText: 'Year',
-                  border: OutlineInputBorder(),
-                  prefixIcon: Icon(Icons.calendar_today),
-                ),
-                items: List.generate(15, (i) => currentYear - 5 + i)
-                    .map((y) =>
-                        DropdownMenuItem(value: y, child: Text(y.toString())))
-                    .toList(),
-                onChanged: (v) {
-                  if (v != null) setState(() => selectedYear = v);
-                },
-              ),
-              const SizedBox(height: 16),
-              DropdownButtonFormField<int>(
-                initialValue: selectedMonth,
-                decoration: const InputDecoration(
-                  labelText: 'Month',
-                  border: OutlineInputBorder(),
-                  prefixIcon: Icon(Icons.event),
-                ),
-                items: List.generate(12, (i) {
-                  return DropdownMenuItem(
-                    value: i + 1,
-                    child: Text(
-                        DateFormat('MMMM').format(DateTime(selectedYear, i + 1))),
-                  );
-                }).toList(),
-                onChanged: (v) {
-                  if (v != null) setState(() => selectedMonth = v);
-                },
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: const Text('Cancel')),
-            FilledButton(
-              onPressed: () =>
-                  Navigator.pop(context, DateTime(selectedYear, selectedMonth)),
-              child: const Text('Select'),
-            ),
-          ],
-        ),
-      ),
+      initialDate: initialDate,
+      firstDate: DateTime(2000),
+      lastDate: DateTime(DateTime.now().year + 10),
+      initialDatePickerMode: DatePickerMode.year,
     );
+    if (date == null) return null;
+    return DateTime(date.year, date.month, 1);
   }
 }
 

@@ -50,6 +50,12 @@ class _PaymentMethodReportScreenState extends State<PaymentMethodReportScreen> {
     final Map<String, double> totalByType = {};
     final Map<String, int> countByType = {};
 
+    // UPI breakdown by payment method labels
+    final Map<String, double> upiBreakdown = {};
+    final Map<String, int> upiCount = {};
+    final Map<String, String> upiNameByMethod = {};
+    final Map<String, List<Transaction>> upiTransactionsByMethod = {};
+
     // Initialize with common types
     final types = ['debit_card', 'credit_card', 'upi', 'cash', 'net_banking'];
     for (var type in types) {
@@ -57,10 +63,6 @@ class _PaymentMethodReportScreenState extends State<PaymentMethodReportScreen> {
       totalByType[type] = 0.0;
       countByType[type] = 0;
     }
-
-    // Also track transactions by specific UPI IDs
-    final Map<String, double> upiBreakdown = {};
-    final Map<String, int> upiCount = {};
 
     for (var transaction in filtered) {
       if (transaction.paymentMethodId != null) {
@@ -76,12 +78,18 @@ class _PaymentMethodReportScreenState extends State<PaymentMethodReportScreen> {
           totalByType[type] = (totalByType[type] ?? 0) + transaction.amount;
           countByType[type] = (countByType[type] ?? 0) + 1;
 
-          // Track UPI breakdown
-          if (type == 'upi' && transaction.upiId != null) {
-            final upiId = transaction.upiId!;
-            upiBreakdown[upiId] =
-                (upiBreakdown[upiId] ?? 0) + transaction.amount;
-            upiCount[upiId] = (upiCount[upiId] ?? 0) + 1;
+          if (type == 'upi') {
+            final methodKey = method.id;
+            final methodName = method.name.isNotEmpty
+                ? method.name
+                : transaction.upiId ?? 'UPI';
+            upiBreakdown[methodKey] =
+                (upiBreakdown[methodKey] ?? 0) + transaction.amount;
+            upiCount[methodKey] = (upiCount[methodKey] ?? 0) + 1;
+            upiNameByMethod[methodKey] = methodName;
+            upiTransactionsByMethod
+                .putIfAbsent(methodKey, () => [])
+                .add(transaction);
           }
         }
       }
@@ -93,6 +101,8 @@ class _PaymentMethodReportScreenState extends State<PaymentMethodReportScreen> {
       'countByType': countByType,
       'upiBreakdown': upiBreakdown,
       'upiCount': upiCount,
+      'upiNameByMethod': upiNameByMethod,
+      'upiTransactionsByMethod': upiTransactionsByMethod,
     };
   }
 
@@ -108,8 +118,13 @@ class _PaymentMethodReportScreenState extends State<PaymentMethodReportScreen> {
     final stats = _getPaymentMethodStats();
     final totalByType = stats['totalByType'] as Map<String, double>;
     final countByType = stats['countByType'] as Map<String, int>;
+    final groupedByType =
+        stats['groupedByType'] as Map<String, List<Transaction>>;
     final upiBreakdown = stats['upiBreakdown'] as Map<String, double>;
     final upiCount = stats['upiCount'] as Map<String, int>;
+    final upiNameByMethod = stats['upiNameByMethod'] as Map<String, String>;
+    final upiTransactionsByMethod =
+        stats['upiTransactionsByMethod'] as Map<String, List<Transaction>>;
 
     // Calculate grand total
     final grandTotal = totalByType.values.fold<double>(
@@ -127,19 +142,42 @@ class _PaymentMethodReportScreenState extends State<PaymentMethodReportScreen> {
         children: [
           // Month Selector
           Padding(
-            padding: const EdgeInsets.all(16),
-            child: OutlinedButton.icon(
-              icon: const Icon(Icons.calendar_month),
-              label: Text(DateFormat('MMMM yyyy').format(_selectedMonth)),
-              onPressed: () async {
-                final date = await _showMonthYearPicker(
-                  context,
-                  _selectedMonth,
-                );
-                if (date != null) {
-                  setState(() => _selectedMonth = date);
-                }
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+            child: InkWell(
+              onTap: () async {
+                final date =
+                    await _showMonthYearPicker(context, _selectedMonth);
+                if (date != null) setState(() => _selectedMonth = date);
               },
+              borderRadius: BorderRadius.circular(14),
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.primaryContainer,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.calendar_month,
+                        size: 16,
+                        color: Theme.of(context).colorScheme.primary),
+                    const SizedBox(width: 8),
+                    Text(
+                      DateFormat('MMMM yyyy').format(_selectedMonth),
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 14,
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    Icon(Icons.arrow_drop_down,
+                        color: Theme.of(context).colorScheme.primary),
+                  ],
+                ),
+              ),
             ),
           ),
 
@@ -206,6 +244,7 @@ class _PaymentMethodReportScreenState extends State<PaymentMethodReportScreen> {
                   totalByType['debit_card'] ?? 0,
                   countByType['debit_card'] ?? 0,
                   grandTotal,
+                  transactions: groupedByType['debit_card'],
                 ),
                 const SizedBox(height: 12),
                 _buildPaymentMethodCard(
@@ -215,6 +254,7 @@ class _PaymentMethodReportScreenState extends State<PaymentMethodReportScreen> {
                   totalByType['credit_card'] ?? 0,
                   countByType['credit_card'] ?? 0,
                   grandTotal,
+                  transactions: groupedByType['credit_card'],
                 ),
                 const SizedBox(height: 12),
                 _buildPaymentMethodCard(
@@ -226,6 +266,8 @@ class _PaymentMethodReportScreenState extends State<PaymentMethodReportScreen> {
                   grandTotal,
                   upiBreakdown: upiBreakdown,
                   upiCount: upiCount,
+                  upiNameByMethod: upiNameByMethod,
+                  upiTransactionsByMethod: upiTransactionsByMethod,
                 ),
                 const SizedBox(height: 12),
                 _buildPaymentMethodCard(
@@ -235,6 +277,7 @@ class _PaymentMethodReportScreenState extends State<PaymentMethodReportScreen> {
                   totalByType['cash'] ?? 0,
                   countByType['cash'] ?? 0,
                   grandTotal,
+                  transactions: groupedByType['cash'],
                 ),
                 const SizedBox(height: 12),
                 _buildPaymentMethodCard(
@@ -244,6 +287,7 @@ class _PaymentMethodReportScreenState extends State<PaymentMethodReportScreen> {
                   totalByType['net_banking'] ?? 0,
                   countByType['net_banking'] ?? 0,
                   grandTotal,
+                  transactions: groupedByType['net_banking'],
                 ),
               ],
             ),
@@ -260,10 +304,14 @@ class _PaymentMethodReportScreenState extends State<PaymentMethodReportScreen> {
     double amount,
     int count,
     double grandTotal, {
+    List<Transaction>? transactions,
     Map<String, double>? upiBreakdown,
     Map<String, int>? upiCount,
+    Map<String, String>? upiNameByMethod,
+    Map<String, List<Transaction>>? upiTransactionsByMethod,
   }) {
     final hasUpiBreakdown = upiBreakdown != null && upiBreakdown.isNotEmpty;
+    final hasTransactions = transactions != null && transactions.isNotEmpty;
 
     return Card(
       elevation: 0,
@@ -275,7 +323,16 @@ class _PaymentMethodReportScreenState extends State<PaymentMethodReportScreen> {
         borderRadius: BorderRadius.circular(16),
         onTap: hasUpiBreakdown
             ? () {
-                _showUpiBreakdownDialog(upiBreakdown, upiCount!);
+                _showUpiBreakdownDialog(
+                  upiBreakdown!,
+                  upiCount!,
+                  upiNameByMethod!,
+                  upiTransactionsByMethod!,
+                );
+              }
+            : hasTransactions
+            ? () {
+                _showTransactionsDialog(title, transactions!);
               }
             : null,
         child: Padding(
@@ -306,7 +363,7 @@ class _PaymentMethodReportScreenState extends State<PaymentMethodReportScreen> {
                                 fontWeight: FontWeight.bold,
                               ),
                             ),
-                            if (hasUpiBreakdown) ...[
+                            if (hasUpiBreakdown || hasTransactions) ...[
                               const SizedBox(width: 8),
                               Icon(
                                 Icons.arrow_forward_ios,
@@ -357,9 +414,51 @@ class _PaymentMethodReportScreenState extends State<PaymentMethodReportScreen> {
     );
   }
 
+  void _showTransactionsDialog(String title, List<Transaction> transactions) {
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('$title Transactions'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: ListView.separated(
+            shrinkWrap: true,
+            itemCount: transactions.length,
+            separatorBuilder: (_, __) => const Divider(height: 1),
+            itemBuilder: (context, index) {
+              final transaction = transactions[index];
+              return ListTile(
+                contentPadding: const EdgeInsets.symmetric(
+                  vertical: 8,
+                  horizontal: 0,
+                ),
+                title: Text(transaction.description),
+                subtitle: Text(
+                  '${DateFormat('d MMM yyyy').format(transaction.date)} • ${transaction.category}',
+                ),
+                trailing: Text(
+                  '${widget.currency}${transaction.amount.toStringAsFixed(2)}',
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
+              );
+            },
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
   void _showUpiBreakdownDialog(
     Map<String, double> upiBreakdown,
     Map<String, int> upiCount,
+    Map<String, String> upiNameByMethod,
+    Map<String, List<Transaction>> upiTransactionsByMethod,
   ) {
     showDialog(
       context: context,
@@ -373,9 +472,10 @@ class _PaymentMethodReportScreenState extends State<PaymentMethodReportScreen> {
                   shrinkWrap: true,
                   itemCount: upiBreakdown.length,
                   itemBuilder: (context, index) {
-                    final upiId = upiBreakdown.keys.elementAt(index);
-                    final amount = upiBreakdown[upiId]!;
-                    final count = upiCount[upiId] ?? 0;
+                    final methodKey = upiBreakdown.keys.elementAt(index);
+                    final amount = upiBreakdown[methodKey]!;
+                    final count = upiCount[methodKey] ?? 0;
+                    final methodName = upiNameByMethod[methodKey] ?? 'UPI';
 
                     return ListTile(
                       leading: const CircleAvatar(
@@ -383,7 +483,7 @@ class _PaymentMethodReportScreenState extends State<PaymentMethodReportScreen> {
                         child: Icon(Icons.account_circle, color: Colors.white),
                       ),
                       title: Text(
-                        upiId,
+                        methodName,
                         style: const TextStyle(fontWeight: FontWeight.w500),
                       ),
                       subtitle: Text('$count transactions'),
@@ -394,6 +494,12 @@ class _PaymentMethodReportScreenState extends State<PaymentMethodReportScreen> {
                           fontSize: 16,
                         ),
                       ),
+                      onTap: () {
+                        final transactions =
+                            upiTransactionsByMethod[methodKey] ?? [];
+                        Navigator.pop(context);
+                        _showTransactionsDialog(methodName, transactions);
+                      },
                     );
                   },
                 ),
@@ -412,76 +518,14 @@ class _PaymentMethodReportScreenState extends State<PaymentMethodReportScreen> {
     BuildContext context,
     DateTime initialDate,
   ) async {
-    int selectedYear = initialDate.year;
-    int selectedMonth = initialDate.month;
-    final currentYear = DateTime.now().year;
-
-    return showDialog<DateTime>(
+    final date = await showDatePicker(
       context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setState) => AlertDialog(
-          title: const Text('Select Month and Year'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              DropdownButtonFormField<int>(
-                initialValue: selectedYear,
-                decoration: const InputDecoration(
-                  labelText: 'Year',
-                  border: OutlineInputBorder(),
-                  prefixIcon: Icon(Icons.calendar_today),
-                ),
-                items: List.generate(15, (index) => currentYear - 5 + index)
-                    .map((year) {
-                      return DropdownMenuItem(
-                        value: year,
-                        child: Text(year.toString()),
-                      );
-                    })
-                    .toList(),
-                onChanged: (value) {
-                  if (value != null) {
-                    setState(() => selectedYear = value);
-                  }
-                },
-              ),
-              const SizedBox(height: 16),
-              DropdownButtonFormField<int>(
-                initialValue: selectedMonth,
-                decoration: const InputDecoration(
-                  labelText: 'Month',
-                  border: OutlineInputBorder(),
-                  prefixIcon: Icon(Icons.event),
-                ),
-                items: List.generate(12, (index) {
-                  final monthDate = DateTime(selectedYear, index + 1);
-                  return DropdownMenuItem(
-                    value: index + 1,
-                    child: Text(DateFormat('MMMM').format(monthDate)),
-                  );
-                }).toList(),
-                onChanged: (value) {
-                  if (value != null) {
-                    setState(() => selectedMonth = value);
-                  }
-                },
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () {
-                Navigator.pop(context, DateTime(selectedYear, selectedMonth));
-              },
-              child: const Text('Select'),
-            ),
-          ],
-        ),
-      ),
+      initialDate: initialDate,
+      firstDate: DateTime(2000),
+      lastDate: DateTime(DateTime.now().year + 10),
+      initialDatePickerMode: DatePickerMode.year,
     );
+    if (date == null) return null;
+    return DateTime(date.year, date.month, 1);
   }
 }

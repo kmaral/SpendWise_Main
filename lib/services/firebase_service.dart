@@ -18,6 +18,8 @@ class FirebaseService {
       _firestore.collection('creditCards');
   static CollectionReference get _paymentMethodsRef =>
       _firestore.collection('paymentMethods');
+  static CollectionReference get _investmentsRef =>
+      _firestore.collection('investments');
 
   // Transactions
   static Future<List<models.Transaction>> getTransactions({
@@ -661,5 +663,49 @@ class FirebaseService {
         return [];
       }
     }
+  }
+
+  // ── Investments ──────────────────────────────────────────────────────────────
+
+  static Future<List<models.Investment>> getInvestments() async {
+    try {
+      final snapshot = await _investmentsRef.get();
+      return snapshot.docs
+          .map((doc) => models.Investment.fromJson({
+                ...doc.data() as Map<String, dynamic>,
+                'id': doc.id,
+              }))
+          .toList();
+    } catch (e) {
+      print('Error fetching investments: $e');
+      return [];
+    }
+  }
+
+  static Future<void> saveInvestment(models.Investment investment) async {
+    try {
+      await _investmentsRef.doc(investment.id).set(investment.toJson());
+    } catch (e) {
+      print('Error saving investment: $e');
+      rethrow;
+    }
+  }
+
+  static Future<void> deleteInvestment(String id) async {
+    try {
+      await _investmentsRef.doc(id).delete();
+    } catch (e) {
+      print('Error deleting investment: $e');
+      rethrow;
+    }
+  }
+
+  static Stream<List<models.Investment>> watchInvestments() {
+    return _investmentsRef.snapshots().map((snapshot) => snapshot.docs
+        .map((doc) => models.Investment.fromJson({
+              ...doc.data() as Map<String, dynamic>,
+              'id': doc.id,
+            }))
+        .toList());
   }
 }

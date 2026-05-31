@@ -734,8 +734,8 @@ class _TransactionsListScreenState extends State<TransactionsListScreen> {
     final date = await showDatePicker(
       context: context,
       initialDate: initialDate,
-      firstDate: DateTime(2011),
-      lastDate: DateTime(DateTime.now().year + 1),
+      firstDate: DateTime(2000),
+      lastDate: DateTime(DateTime.now().year + 10),
       initialDatePickerMode: DatePickerMode.year,
     );
 
@@ -988,6 +988,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                 border: const OutlineInputBorder(),
                 prefixIcon: const Icon(Icons.account_balance_wallet),
               ),
+              isExpanded: true,
               items: [
                 // Add accounts
                 ..._accounts.map((a) {
@@ -1009,8 +1010,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                       children: [
                         Icon(a.icon, size: 20, color: a.color),
                         const SizedBox(width: 8),
-                        SizedBox(
-                          width: 200,
+                        Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             mainAxisSize: MainAxisSize.min,
@@ -1051,8 +1051,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                               color: Color(0xFF9C27B0),
                             ),
                             const SizedBox(width: 8),
-                            SizedBox(
-                              width: 200,
+                            Expanded(
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 mainAxisSize: MainAxisSize.min,
@@ -1088,8 +1087,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                           color: Color(0xFFFF9800),
                         ),
                         const SizedBox(width: 8),
-                        SizedBox(
-                          width: 200,
+                        Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             mainAxisSize: MainAxisSize.min,
@@ -1131,6 +1129,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                   border: OutlineInputBorder(),
                   prefixIcon: Icon(Icons.account_balance_wallet),
                 ),
+                isExpanded: true,
                 items: [
                   // Add regular accounts
                   ..._accounts.where((a) => a.id != _selectedAccountId).map((
@@ -1154,8 +1153,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                         children: [
                           Icon(a.icon, size: 20, color: a.color),
                           const SizedBox(width: 8),
-                          SizedBox(
-                            width: 200,
+                          Expanded(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               mainAxisSize: MainAxisSize.min,
@@ -1192,8 +1190,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                             color: Color(0xFFFF9800),
                           ),
                           const SizedBox(width: 8),
-                          SizedBox(
-                            width: 200,
+                          Expanded(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               mainAxisSize: MainAxisSize.min,
@@ -1251,8 +1248,8 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                 final date = await showDatePicker(
                   context: context,
                   initialDate: _date,
-                  firstDate: DateTime(2011),
-                  lastDate: DateTime(2030),
+                  firstDate: DateTime(2000),
+                  lastDate: DateTime(DateTime.now().year + 10),
                 );
                 if (date != null) setState(() => _date = date);
               },
@@ -1698,6 +1695,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                 border: OutlineInputBorder(),
                 prefixIcon: Icon(Icons.account_balance_wallet),
               ),
+              isExpanded: true,
               items: [
                 // Add accounts
                 ..._accounts.map((a) {
@@ -1719,8 +1717,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                       children: [
                         Icon(a.icon, size: 20, color: a.color),
                         const SizedBox(width: 8),
-                        SizedBox(
-                          width: 200,
+                        Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             mainAxisSize: MainAxisSize.min,
@@ -1761,8 +1758,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                               color: Color(0xFF9C27B0),
                             ),
                             const SizedBox(width: 8),
-                            SizedBox(
-                              width: 200,
+                            Expanded(
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 mainAxisSize: MainAxisSize.min,
@@ -1798,8 +1794,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                           color: Color(0xFFFF9800),
                         ),
                         const SizedBox(width: 8),
-                        SizedBox(
-                          width: 200,
+                        Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             mainAxisSize: MainAxisSize.min,
@@ -1837,6 +1832,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                   border: OutlineInputBorder(),
                   prefixIcon: Icon(Icons.account_balance_wallet),
                 ),
+                isExpanded: true,
                 items: [
                   // Add regular accounts
                   ..._accounts.where((a) => a.id != _selectedAccountId).map((
@@ -1860,8 +1856,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                         children: [
                           Icon(a.icon, size: 20, color: a.color),
                           const SizedBox(width: 8),
-                          SizedBox(
-                            width: 200,
+                          Expanded(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               mainAxisSize: MainAxisSize.min,
@@ -1898,8 +1893,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                             color: Color(0xFFFF9800),
                           ),
                           const SizedBox(width: 8),
-                          SizedBox(
-                            width: 200,
+                          Expanded(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               mainAxisSize: MainAxisSize.min,
@@ -1960,8 +1954,8 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                 final date = await showDatePicker(
                   context: context,
                   initialDate: _date,
-                  firstDate: DateTime(2011),
-                  lastDate: DateTime(2030),
+                  firstDate: DateTime(2000),
+                  lastDate: DateTime(DateTime.now().year + 10),
                 );
                 if (date != null) setState(() => _date = date);
               },

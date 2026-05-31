@@ -4,6 +4,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'firebase_options.dart';
 
 import 'app/spendwise_app.dart';
+import 'services/notification_service.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -21,6 +22,8 @@ void main() async {
     print('Firebase initialization error: $e');
     // App will continue with local storage fallback
   }
+
+  await NotificationService.initialize();
 
   runApp(const SpendWiseApp());
 }

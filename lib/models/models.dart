@@ -6,3 +6,4 @@ export 'account.dart';
 export 'payment_method.dart';
 export 'user_profile.dart';
 export 'group.dart';
+export 'investment.dart';

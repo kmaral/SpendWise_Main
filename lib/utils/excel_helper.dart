@@ -276,6 +276,110 @@ class ExcelHelper {
     }
   }
 
+  /// Export investments to Excel file.
+  static Future<String?> exportInvestments(
+    List<Investment> investments,
+    String currency,
+  ) async {
+    try {
+      final excel = Excel.createExcel();
+      final sheet = excel['Investments'];
+
+      sheet.appendRow([
+        TextCellValue('S.no'),
+        TextCellValue('Name'),
+        TextCellValue('Type'),
+        TextCellValue('Fund / Company Name'),
+        TextCellValue('Symbol / Ticker'),
+        TextCellValue('Folio Number'),
+        TextCellValue('Invested ($currency)'),
+        TextCellValue('Current Value ($currency)'),
+        TextCellValue('Gain / Loss ($currency)'),
+        TextCellValue('Gain / Loss (%)'),
+        TextCellValue('Units / Qty'),
+        TextCellValue('NAV / Price ($currency)'),
+        TextCellValue('Avg Buy Price ($currency)'),
+        TextCellValue('Purchase Date'),
+        TextCellValue('Maturity Date'),
+        TextCellValue('SIP Amount ($currency)'),
+        TextCellValue('SIP Date'),
+        TextCellValue('SIP Status'),
+        TextCellValue('Notes'),
+      ]);
+
+      final sorted = [...investments]
+        ..sort((a, b) {
+          final typeCompare = a.type.compareTo(b.type);
+          if (typeCompare != 0) return typeCompare;
+          return a.name.compareTo(b.name);
+        });
+
+      for (int i = 0; i < sorted.length; i++) {
+        final inv = sorted[i];
+        sheet.appendRow([
+          IntCellValue(i + 1),
+          TextCellValue(inv.name),
+          TextCellValue(Investment.typeLabel(inv.type)),
+          TextCellValue(inv.fundName ?? ''),
+          TextCellValue(inv.symbol ?? ''),
+          TextCellValue(inv.folioNumber ?? ''),
+          DoubleCellValue(inv.investedAmount),
+          DoubleCellValue(inv.currentValue),
+          DoubleCellValue(inv.gainLoss),
+          DoubleCellValue(double.parse(inv.gainLossPct.toStringAsFixed(2))),
+          inv.units != null
+              ? DoubleCellValue(inv.units!)
+              : TextCellValue(''),
+          inv.nav != null ? DoubleCellValue(inv.nav!) : TextCellValue(''),
+          inv.avgBuyPrice != null
+              ? DoubleCellValue(inv.avgBuyPrice!)
+              : TextCellValue(''),
+          TextCellValue(DateFormat('dd-MM-yyyy').format(inv.startDate)),
+          inv.maturityDate != null
+              ? TextCellValue(
+                  DateFormat('dd-MM-yyyy').format(inv.maturityDate!))
+              : TextCellValue(''),
+          inv.sipAmount != null
+              ? DoubleCellValue(inv.sipAmount!)
+              : TextCellValue(''),
+          inv.sipDate != null
+              ? IntCellValue(inv.sipDate!)
+              : TextCellValue(''),
+          inv.type == 'sip'
+              ? TextCellValue(inv.isSipActive ? 'Active' : 'Paused')
+              : TextCellValue(''),
+          TextCellValue(inv.notes ?? ''),
+        ]);
+      }
+
+      const columnCount = 19;
+      for (int col = 0; col < columnCount; col++) {
+        sheet
+            .cell(CellIndex.indexByColumnRow(columnIndex: col, rowIndex: 0))
+            .cellStyle = CellStyle(
+          bold: true,
+          backgroundColorHex: ExcelColor.blue,
+          fontColorHex: ExcelColor.white,
+        );
+        sheet.setColumnWidth(col, 20);
+      }
+
+      final directory = await getApplicationDocumentsDirectory();
+      final timestamp = DateFormat('yyyyMMdd_HHmmss').format(DateTime.now());
+      final filePath = '${directory.path}/investments_$timestamp.xlsx';
+
+      final fileBytes = excel.save();
+      if (fileBytes != null) {
+        await File(filePath).writeAsBytes(fileBytes);
+        return filePath;
+      }
+      return null;
+    } catch (e) {
+      print('Error exporting investments to Excel: $e');
+      return null;
+    }
+  }
+
   /// Import transactions from Excel file
   static Future<List<Transaction>> importTransactions() async {
     try {

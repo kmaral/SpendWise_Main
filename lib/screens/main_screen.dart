@@ -16,7 +16,10 @@ import 'settings/profile_screen.dart';
 import 'settings/settings_screen.dart';
 import 'transactions/transactions_screens.dart';
 import 'upi/upi_reports_screen.dart';
+import 'dashboard/net_worth_screen.dart';
+import 'investments/investments_screen.dart';
 import 'reports/payment_method_report_screen.dart';
+import 'settings/notification_settings_screen.dart';
 
 class MainScreen extends StatefulWidget {
   final String currency;
@@ -41,6 +44,7 @@ class _MainScreenState extends State<MainScreen> {
   List<CreditCard> _creditCards = [];
   List<Account> _accounts = [];
   List<PaymentMethod> _paymentMethods = [];
+  List<Investment> _investments = [];
   bool _isConnected = true;
 
   // Stream subscriptions for real-time updates
@@ -50,6 +54,7 @@ class _MainScreenState extends State<MainScreen> {
   StreamSubscription<List<CreditCard>>? _creditCardsSubscription;
   StreamSubscription<List<Account>>? _accountsSubscription;
   StreamSubscription<List<PaymentMethod>>? _paymentMethodsSubscription;
+  StreamSubscription<List<Investment>>? _investmentsSubscription;
   StreamSubscription<List<ConnectivityResult>>? _connectivitySubscription;
 
   @override
@@ -68,6 +73,7 @@ class _MainScreenState extends State<MainScreen> {
     _creditCardsSubscription?.cancel();
     _accountsSubscription?.cancel();
     _paymentMethodsSubscription?.cancel();
+    _investmentsSubscription?.cancel();
     _connectivitySubscription?.cancel();
     super.dispose();
   }
@@ -132,11 +138,14 @@ class _MainScreenState extends State<MainScreen> {
     final paymentMethodsStream = DataManager.watchPaymentMethods();
     if (paymentMethodsStream != null) {
       _paymentMethodsSubscription = paymentMethodsStream.listen((methods) {
-        if (mounted) {
-          setState(() {
-            _paymentMethods = methods;
-          });
-        }
+        if (mounted) setState(() => _paymentMethods = methods);
+      });
+    }
+
+    final investmentsStream = DataManager.watchInvestments();
+    if (investmentsStream != null) {
+      _investmentsSubscription = investmentsStream.listen((list) {
+        if (mounted) setState(() => _investments = list);
       });
     }
   }
@@ -169,6 +178,7 @@ class _MainScreenState extends State<MainScreen> {
       DataManager.getCreditCards(),
       DataManager.getAccounts(),
       DataManager.getPaymentMethods(),
+      DataManager.getInvestments(),
     ]);
     if (mounted) {
       setState(() {
@@ -178,6 +188,7 @@ class _MainScreenState extends State<MainScreen> {
         _creditCards = results[3] as List<CreditCard>;
         _accounts = results[4] as List<Account>;
         _paymentMethods = results[5] as List<PaymentMethod>;
+        _investments = results[6] as List<Investment>;
         _isFirstLoad = false;
       });
     }
@@ -195,6 +206,7 @@ class _MainScreenState extends State<MainScreen> {
               loans: _loans,
               accounts: _accounts,
               paymentMethods: _paymentMethods,
+              investments: _investments,
               currency: widget.currency,
             ),
       TransactionsListScreen(
@@ -367,6 +379,50 @@ class _MainScreenState extends State<MainScreen> {
           ),
           ListTile(
             leading: Icon(
+              Icons.account_balance,
+              color: Theme.of(context).colorScheme.primary,
+            ),
+            title: const Text('Assets & Liabilities'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () {
+              Navigator.pop(context);
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => NetWorthScreen(
+                    accounts: _accounts,
+                    investments: _investments,
+                    loans: _loans,
+                    creditCards: _creditCards,
+                    currency: widget.currency,
+                  ),
+                ),
+              );
+            },
+          ),
+          ListTile(
+            leading: Icon(
+              Icons.show_chart,
+              color: Theme.of(context).colorScheme.primary,
+            ),
+            title: const Text('Investments'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () async {
+              Navigator.pop(context);
+              await Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (context) => InvestmentsScreen(
+                    currency: widget.currency,
+                    onChanged: _loadData,
+                  ),
+                ),
+              );
+              _loadData();
+            },
+          ),
+          ListTile(
+            leading: Icon(
               Icons.credit_card,
               color: Theme.of(context).colorScheme.primary,
             ),
@@ -487,6 +543,27 @@ class _MainScreenState extends State<MainScreen> {
             },
           ),
           const Divider(),
+          ListTile(
+            leading: Icon(
+              Icons.notifications_outlined,
+              color: Theme.of(context).colorScheme.primary,
+            ),
+            title: const Text('Notification Settings'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () {
+              Navigator.pop(context);
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => NotificationSettingsScreen(
+                    loans: _loans,
+                    creditCards: _creditCards,
+                    currency: widget.currency,
+                  ),
+                ),
+              );
+            },
+          ),
           // ListTile(
           //   leading: Icon(
           //     Icons.person,

@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../models/models.dart';
+import 'net_worth_screen.dart';
 
 // ─── Widget config ────────────────────────────────────────────────────────────
 
@@ -23,6 +24,7 @@ List<_WCfg> _defaultCfg() => [
       _WCfg('monthly_summary', 'Monthly Summary', Icons.calendar_today_outlined),
       _WCfg('account_balance', 'Account Balance & Net Worth', Icons.account_balance_wallet),
       _WCfg('assets_liabilities', 'Assets & Liabilities', Icons.savings),
+      _WCfg('investments', 'Investments', Icons.show_chart),
       _WCfg('loans_cards', 'Loans & Credit Cards', Icons.credit_card),
       _WCfg('upi_summary', 'UPI Summary', Icons.qr_code_scanner),
       _WCfg('spending_by_category', 'Spending by Category', Icons.pie_chart_rounded),
@@ -41,6 +43,7 @@ class DashboardScreen extends StatefulWidget {
   final List<CreditCard> creditCards;
   final List<Loan> loans;
   final List<Account> accounts;
+  final List<Investment> investments;
   final String currency;
 
   const DashboardScreen({
@@ -51,6 +54,7 @@ class DashboardScreen extends StatefulWidget {
     required this.creditCards,
     required this.loans,
     required this.accounts,
+    required this.investments,
     required this.currency,
   });
 
@@ -186,7 +190,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
         activeLoans.fold(0.0, (s, l) => s + l.remainingAmount);
     final totalAccountBalance =
         widget.accounts.fold(0.0, (s, a) => s + a.balance);
-    final totalAssets = totalAccountBalance;
+    final totalInvestmentValue =
+        widget.investments.fold(0.0, (s, i) => s + i.currentValue);
+    final totalAssets = totalAccountBalance + totalInvestmentValue;
     final totalLiabilities = totalLoanAmount + totalCreditUsed;
 
     Widget widgetFor(String id) {
@@ -210,6 +216,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
               categoryTransactionCount, monthTrans);
         case 'budget_overview':
           return _buildBudgetOverview(context, categorySpending);
+        case 'investments':
+          if (widget.investments.isEmpty) return const SizedBox.shrink();
+          return _buildInvestmentsWidget(context, widget.investments);
         case 'upi_breakdown':
           if (upiTransactionsMonth.isEmpty) return const SizedBox.shrink();
           return _buildUpiBreakdown(context, upiIncomeMonth, upiExpenseMonth,
@@ -357,27 +366,48 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   Widget _buildAssetsLiabilitiesRow(
       BuildContext context, double assets, double liabilities) {
+    void openNetWorth() => Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => NetWorthScreen(
+              accounts: widget.accounts,
+              investments: widget.investments,
+              loans: widget.loans,
+              creditCards: widget.creditCards,
+              currency: widget.currency,
+            ),
+          ),
+        );
+
     return Row(
       children: [
         Expanded(
-          child: _buildFinancialCard(
-            context,
-            'Total Assets',
-            assets,
-            Icons.savings,
-            const Color(0xFF10B981),
-            widget.currency,
+          child: GestureDetector(
+            onTap: openNetWorth,
+            child: _buildFinancialCard(
+              context,
+              'Total Assets',
+              assets,
+              Icons.savings,
+              const Color(0xFF10B981),
+              widget.currency,
+              subtitle: 'Tap for details',
+            ),
           ),
         ),
         const SizedBox(width: 12),
         Expanded(
-          child: _buildFinancialCard(
-            context,
-            'Total Liabilities',
-            liabilities,
-            Icons.warning_rounded,
-            const Color(0xFFEF4444),
-            widget.currency,
+          child: GestureDetector(
+            onTap: openNetWorth,
+            child: _buildFinancialCard(
+              context,
+              'Total Liabilities',
+              liabilities,
+              Icons.warning_rounded,
+              const Color(0xFFEF4444),
+              widget.currency,
+              subtitle: 'Tap for details',
+            ),
           ),
         ),
       ],
@@ -920,6 +950,210 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                     color: Color(0xFFEF4444),
                                     fontWeight: FontWeight.w600),
                               ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              }),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ── Investments widget ────────────────────────────────────────────────────────
+
+  Widget _buildInvestmentsWidget(
+      BuildContext context, List<Investment> investments) {
+    final totalInvested =
+        investments.fold(0.0, (s, i) => s + i.investedAmount);
+    final totalCurrent = investments.fold(0.0, (s, i) => s + i.currentValue);
+    final gain = totalCurrent - totalInvested;
+    final gainPct = totalInvested > 0 ? gain / totalInvested * 100 : 0.0;
+    final gainColor =
+        gain >= 0 ? const Color(0xFF10B981) : const Color(0xFFEF4444);
+
+    // Top 3 by current value
+    final top = List<Investment>.from(investments)
+      ..sort((a, b) => b.currentValue.compareTo(a.currentValue));
+
+    return Card(
+      elevation: 0,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      child: Container(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            colors: [
+              const Color(0xFF6366F1).withValues(alpha: 0.12),
+              const Color(0xFF8B5CF6).withValues(alpha: 0.08),
+            ],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
+          borderRadius: BorderRadius.circular(20),
+        ),
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Header
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                        colors: [Color(0xFF6366F1), Color(0xFF8B5CF6)]),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child:
+                      const Icon(Icons.show_chart, color: Colors.white, size: 20),
+                ),
+                const SizedBox(width: 12),
+                Text(
+                  'Investments',
+                  style: Theme.of(context)
+                      .textTheme
+                      .titleMedium
+                      ?.copyWith(fontWeight: FontWeight.bold),
+                ),
+                const Spacer(),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF6366F1).withValues(alpha: 0.15),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(
+                    '${investments.length} holdings',
+                    style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFF6366F1)),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            // Summary row
+            Row(
+              children: [
+                Expanded(
+                    child: _buildUpiStat(
+                        'Invested', totalInvested, const Color(0xFF6366F1), context)),
+                const SizedBox(width: 8),
+                Expanded(
+                    child: _buildUpiStat(
+                        'Current', totalCurrent, const Color(0xFF3B82F6), context)),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: gainColor.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                          color: gainColor.withValues(alpha: 0.3), width: 2),
+                    ),
+                    child: Column(
+                      children: [
+                        Text('Gain/Loss',
+                            style: TextStyle(
+                                fontSize: 12,
+                                color: gainColor.withValues(alpha: 0.8),
+                                fontWeight: FontWeight.w600)),
+                        const SizedBox(height: 4),
+                        Text(
+                          '${gain >= 0 ? '+' : ''}${widget.currency}${gain.toStringAsFixed(0)}',
+                          style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.bold,
+                              color: gainColor),
+                        ),
+                        Text(
+                          '${gainPct >= 0 ? '+' : ''}${gainPct.toStringAsFixed(1)}%',
+                          style: TextStyle(fontSize: 10, color: gainColor),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            // Top holdings
+            if (top.isNotEmpty) ...[
+              const SizedBox(height: 16),
+              const Divider(),
+              const SizedBox(height: 8),
+              Text('Top Holdings',
+                  style: Theme.of(context)
+                      .textTheme
+                      .titleSmall
+                      ?.copyWith(fontWeight: FontWeight.bold)),
+              const SizedBox(height: 10),
+              ...top.take(3).map((inv) {
+                final iGain = inv.currentValue - inv.investedAmount;
+                final iColor = iGain >= 0
+                    ? const Color(0xFF10B981)
+                    : const Color(0xFFEF4444);
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.5),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                          color:
+                              const Color(0xFF6366F1).withValues(alpha: 0.25)),
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(6),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF6366F1).withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: const Icon(Icons.auto_graph,
+                              size: 14, color: Color(0xFF6366F1)),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(inv.name,
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 13),
+                                  overflow: TextOverflow.ellipsis),
+                              Text(Investment.typeLabel(inv.type),
+                                  style: TextStyle(
+                                      fontSize: 10,
+                                      color: Colors.grey[600])),
+                            ],
+                          ),
+                        ),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Text(
+                              '${widget.currency}${inv.currentValue.toStringAsFixed(0)}',
+                              style: const TextStyle(
+                                  fontWeight: FontWeight.bold, fontSize: 13),
+                            ),
+                            Text(
+                              '${iGain >= 0 ? '+' : ''}${inv.gainLossPct.toStringAsFixed(1)}%',
+                              style: TextStyle(
+                                  fontSize: 10,
+                                  color: iColor,
+                                  fontWeight: FontWeight.w600),
+                            ),
                           ],
                         ),
                       ],
