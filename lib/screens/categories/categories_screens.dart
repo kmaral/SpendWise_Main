@@ -66,8 +66,25 @@ class _CategoriesScreenState extends State<CategoriesScreen>
     return Scaffold(
       appBar: AppBar(
         title: const Text('Manage Categories'),
+        elevation: 0,
+        flexibleSpace: Container(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              colors: [
+                Theme.of(context).colorScheme.primary,
+                Theme.of(context).colorScheme.secondary,
+              ],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
+          ),
+        ),
         bottom: TabBar(
           controller: _tabController,
+          labelColor: Colors.white,
+          unselectedLabelColor: Colors.white.withValues(alpha: 0.65),
+          indicatorColor: Colors.white,
+          indicatorWeight: 3,
           tabs: [
             Tab(
               icon: const Icon(Icons.arrow_upward),
@@ -135,7 +152,7 @@ class _CategoriesScreenState extends State<CategoriesScreen>
       );
     }
     return ListView.builder(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
       itemCount: cats.length,
       itemBuilder: (context, i) {
         final cat = cats[i];
@@ -235,39 +252,17 @@ class _AddCategoryScreenState extends State<AddCategoryScreen> {
   late String _type;
   bool _hasBudget = false;
 
-  final List<Map<String, dynamic>> _iconOptions = [
-    {'icon': Icons.shopping_cart, 'label': 'Shopping Cart'},
-    {'icon': Icons.restaurant, 'label': 'Restaurant'},
-    {'icon': Icons.home, 'label': 'Home'},
-    {'icon': Icons.directions_car, 'label': 'Car'},
-    {'icon': Icons.movie, 'label': 'Entertainment'},
-    {'icon': Icons.medical_services, 'label': 'Health'},
-    {'icon': Icons.school, 'label': 'Education'},
-    {'icon': Icons.flight, 'label': 'Travel'},
-  ];
-
-  final List<Color> _colorOptions = [
-    Colors.red,
-    Colors.pink,
-    Colors.purple,
-    Colors.blue,
-    Colors.green,
-    Colors.orange,
-    Colors.brown,
-    Colors.grey,
-  ];
-
   @override
   void initState() {
     super.initState();
     _type = widget.initialType;
-    _selectedIconCode = _iconOptions[0]['icon'].codePoint;
+    _selectedIconCode = _kIconSections.first.icons.first.icon.codePoint;
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Add Category')),
+      appBar: AppBar(title: const Text('Add Category'), elevation: 0),
       body: Form(
         key: _formKey,
         child: ListView(
@@ -292,40 +287,24 @@ class _AddCategoryScreenState extends State<AddCategoryScreen> {
             ),
             const SizedBox(height: 16),
             const Text(
-              'Select Icon:',
+              'Select Icon',
               style: TextStyle(fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: _iconOptions.map((opt) {
-                final icon = opt['icon'] as IconData;
-                return FilterChip(
-                  selected: _selectedIconCode == icon.codePoint,
-                  label: Icon(icon),
-                  onSelected: (selected) =>
-                      setState(() => _selectedIconCode = icon.codePoint),
-                );
-              }).toList(),
+            _IconPickerWidget(
+              selectedCode: _selectedIconCode,
+              onSelect: (c) => setState(() => _selectedIconCode = c),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 20),
             const Text(
-              'Select Color:',
+              'Select Color',
               style: TextStyle(fontWeight: FontWeight.bold),
             ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: _colorOptions.map((color) {
-                return FilterChip(
-                  selected: _selectedColorValue == color.value,
-                  label: Container(width: 24, height: 24, color: color),
-                  onSelected: (selected) =>
-                      setState(() => _selectedColorValue = color.value),
-                );
-              }).toList(),
+            const SizedBox(height: 10),
+            _buildColorPicker(
+              context,
+              _selectedColorValue,
+              (v) => setState(() => _selectedColorValue = v),
             ),
             const SizedBox(height: 16),
             SwitchListTile(
@@ -364,74 +343,11 @@ class _AddCategoryScreenState extends State<AddCategoryScreen> {
     );
   }
 
-  String _getIconNameFromCode(int code) {
-    final iconMap = {
-      Icons.shopping_cart.codePoint: 'ShoppingCart',
-      Icons.shopping_bag.codePoint: 'ShoppingBag',
-      Icons.store.codePoint: 'Store',
-      Icons.restaurant.codePoint: 'Restaurant',
-      Icons.fastfood.codePoint: 'FastFood',
-      Icons.local_cafe.codePoint: 'Cafe',
-      Icons.local_pizza.codePoint: 'Pizza',
-      Icons.lunch_dining.codePoint: 'Lunch',
-      Icons.dinner_dining.codePoint: 'Dinner',
-      Icons.home.codePoint: 'Home',
-      Icons.house.codePoint: 'House',
-      Icons.apartment.codePoint: 'Apartment',
-      Icons.directions_car.codePoint: 'Car',
-      Icons.local_gas_station.codePoint: 'GasStation',
-      Icons.local_taxi.codePoint: 'Taxi',
-      Icons.directions_bus.codePoint: 'Bus',
-      Icons.directions_subway.codePoint: 'Subway',
-      Icons.train.codePoint: 'Train',
-      Icons.two_wheeler.codePoint: 'Bike',
-      Icons.movie.codePoint: 'Movie',
-      Icons.theater_comedy.codePoint: 'Theater',
-      Icons.music_note.codePoint: 'Music',
-      Icons.sports_soccer.codePoint: 'Sports',
-      Icons.fitness_center.codePoint: 'Fitness',
-      Icons.medical_services.codePoint: 'MedicalServices',
-      Icons.local_hospital.codePoint: 'Hospital',
-      Icons.medication.codePoint: 'Medication',
-      Icons.school.codePoint: 'School',
-      Icons.book.codePoint: 'Book',
-      Icons.library_books.codePoint: 'Library',
-      Icons.flight.codePoint: 'Flight',
-      Icons.hotel.codePoint: 'Hotel',
-      Icons.luggage.codePoint: 'Luggage',
-      Icons.phone.codePoint: 'Phone',
-      Icons.phone_android.codePoint: 'Mobile',
-      Icons.wifi.codePoint: 'Internet',
-      Icons.tv.codePoint: 'TV',
-      Icons.computer.codePoint: 'Computer',
-      Icons.electric_bolt.codePoint: 'Electricity',
-      Icons.water_drop.codePoint: 'Water',
-      Icons.local_laundry_service.codePoint: 'Laundry',
-      Icons.pets.codePoint: 'Pets',
-      Icons.child_care.codePoint: 'ChildCare',
-      Icons.cake.codePoint: 'Gifts',
-      Icons.checkroom.codePoint: 'Clothing',
-      Icons.spa.codePoint: 'Beauty',
-      Icons.content_cut.codePoint: 'Haircut',
-      Icons.work.codePoint: 'Work',
-      Icons.business.codePoint: 'Business',
-      Icons.account_balance.codePoint: 'Bank',
-      Icons.savings.codePoint: 'Savings',
-      Icons.attach_money.codePoint: 'Money',
-      Icons.wallet.codePoint: 'Wallet',
-      Icons.credit_card.codePoint: 'CreditCard',
-      Icons.receipt.codePoint: 'Receipt',
-      Icons.category.codePoint: 'Category',
-    };
-    return iconMap[code] ?? 'Category';
-  }
-
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
 
     // Convert iconCode to icon name
-    final iconName = _getIconNameFromCode(_selectedIconCode);
-    // Convert colorValue to hex string
+    final iconName = _iconNameFromCode(_selectedIconCode);
     final colorHex =
         '#${(_selectedColorValue & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';
 
@@ -478,75 +394,7 @@ class _EditCategoryScreenState extends State<EditCategoryScreen> {
   late String _type;
   late bool _hasBudget;
 
-  final List<Map<String, dynamic>> _iconOptions = [
-    {'icon': Icons.shopping_cart, 'label': 'Shopping Cart'},
-    {'icon': Icons.shopping_bag, 'label': 'Shopping Bag'},
-    {'icon': Icons.store, 'label': 'Store'},
-    {'icon': Icons.restaurant, 'label': 'Restaurant'},
-    {'icon': Icons.fastfood, 'label': 'Fast Food'},
-    {'icon': Icons.local_cafe, 'label': 'Cafe'},
-    {'icon': Icons.local_pizza, 'label': 'Pizza'},
-    {'icon': Icons.lunch_dining, 'label': 'Lunch'},
-    {'icon': Icons.dinner_dining, 'label': 'Dinner'},
-    {'icon': Icons.home, 'label': 'Home'},
-    {'icon': Icons.house, 'label': 'House'},
-    {'icon': Icons.apartment, 'label': 'Apartment'},
-    {'icon': Icons.directions_car, 'label': 'Car'},
-    {'icon': Icons.local_gas_station, 'label': 'Gas Station'},
-    {'icon': Icons.local_taxi, 'label': 'Taxi'},
-    {'icon': Icons.directions_bus, 'label': 'Bus'},
-    {'icon': Icons.directions_subway, 'label': 'Subway'},
-    {'icon': Icons.train, 'label': 'Train'},
-    {'icon': Icons.two_wheeler, 'label': 'Bike'},
-    {'icon': Icons.movie, 'label': 'Entertainment'},
-    {'icon': Icons.theater_comedy, 'label': 'Theater'},
-    {'icon': Icons.music_note, 'label': 'Music'},
-    {'icon': Icons.sports_soccer, 'label': 'Sports'},
-    {'icon': Icons.fitness_center, 'label': 'Fitness'},
-    {'icon': Icons.medical_services, 'label': 'Health'},
-    {'icon': Icons.local_hospital, 'label': 'Hospital'},
-    {'icon': Icons.medication, 'label': 'Medication'},
-    {'icon': Icons.school, 'label': 'Education'},
-    {'icon': Icons.book, 'label': 'Book'},
-    {'icon': Icons.library_books, 'label': 'Library'},
-    {'icon': Icons.flight, 'label': 'Travel'},
-    {'icon': Icons.hotel, 'label': 'Hotel'},
-    {'icon': Icons.luggage, 'label': 'Luggage'},
-    {'icon': Icons.phone, 'label': 'Phone'},
-    {'icon': Icons.phone_android, 'label': 'Mobile'},
-    {'icon': Icons.wifi, 'label': 'Internet'},
-    {'icon': Icons.tv, 'label': 'TV'},
-    {'icon': Icons.computer, 'label': 'Computer'},
-    {'icon': Icons.electric_bolt, 'label': 'Electricity'},
-    {'icon': Icons.water_drop, 'label': 'Water'},
-    {'icon': Icons.local_laundry_service, 'label': 'Laundry'},
-    {'icon': Icons.pets, 'label': 'Pets'},
-    {'icon': Icons.child_care, 'label': 'Child Care'},
-    {'icon': Icons.cake, 'label': 'Gifts'},
-    {'icon': Icons.checkroom, 'label': 'Clothing'},
-    {'icon': Icons.spa, 'label': 'Beauty'},
-    {'icon': Icons.content_cut, 'label': 'Haircut'},
-    {'icon': Icons.work, 'label': 'Work'},
-    {'icon': Icons.business, 'label': 'Business'},
-    {'icon': Icons.account_balance, 'label': 'Bank'},
-    {'icon': Icons.savings, 'label': 'Savings'},
-    {'icon': Icons.attach_money, 'label': 'Money'},
-    {'icon': Icons.wallet, 'label': 'Wallet'},
-    {'icon': Icons.credit_card, 'label': 'Credit Card'},
-    {'icon': Icons.receipt, 'label': 'Receipt'},
-    {'icon': Icons.category, 'label': 'Other'},
-  ];
-
-  final List<Color> _colorOptions = [
-    Colors.red,
-    Colors.pink,
-    Colors.purple,
-    Colors.blue,
-    Colors.green,
-    Colors.orange,
-    Colors.brown,
-    Colors.grey,
-  ];
+  // icon + color options are shared top-level constants
 
   @override
   void initState() {
@@ -564,7 +412,7 @@ class _EditCategoryScreenState extends State<EditCategoryScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Edit Category')),
+      appBar: AppBar(title: const Text('Edit Category'), elevation: 0),
       body: Form(
         key: _formKey,
         child: ListView(
@@ -589,40 +437,24 @@ class _EditCategoryScreenState extends State<EditCategoryScreen> {
             ),
             const SizedBox(height: 16),
             const Text(
-              'Select Icon:',
+              'Select Icon',
               style: TextStyle(fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: _iconOptions.map((opt) {
-                final icon = opt['icon'] as IconData;
-                return FilterChip(
-                  selected: _selectedIconCode == icon.codePoint,
-                  label: Icon(icon),
-                  onSelected: (selected) =>
-                      setState(() => _selectedIconCode = icon.codePoint),
-                );
-              }).toList(),
+            _IconPickerWidget(
+              selectedCode: _selectedIconCode,
+              onSelect: (c) => setState(() => _selectedIconCode = c),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 20),
             const Text(
-              'Select Color:',
+              'Select Color',
               style: TextStyle(fontWeight: FontWeight.bold),
             ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: _colorOptions.map((color) {
-                return FilterChip(
-                  selected: _selectedColorValue == color.value,
-                  label: Container(width: 24, height: 24, color: color),
-                  onSelected: (selected) =>
-                      setState(() => _selectedColorValue = color.value),
-                );
-              }).toList(),
+            const SizedBox(height: 10),
+            _buildColorPicker(
+              context,
+              _selectedColorValue,
+              (v) => setState(() => _selectedColorValue = v),
             ),
             const SizedBox(height: 16),
             SwitchListTile(
@@ -661,74 +493,11 @@ class _EditCategoryScreenState extends State<EditCategoryScreen> {
     );
   }
 
-  String _getIconNameFromCode(int code) {
-    final iconMap = {
-      Icons.shopping_cart.codePoint: 'ShoppingCart',
-      Icons.shopping_bag.codePoint: 'ShoppingBag',
-      Icons.store.codePoint: 'Store',
-      Icons.restaurant.codePoint: 'Restaurant',
-      Icons.fastfood.codePoint: 'FastFood',
-      Icons.local_cafe.codePoint: 'Cafe',
-      Icons.local_pizza.codePoint: 'Pizza',
-      Icons.lunch_dining.codePoint: 'Lunch',
-      Icons.dinner_dining.codePoint: 'Dinner',
-      Icons.home.codePoint: 'Home',
-      Icons.house.codePoint: 'House',
-      Icons.apartment.codePoint: 'Apartment',
-      Icons.directions_car.codePoint: 'Car',
-      Icons.local_gas_station.codePoint: 'GasStation',
-      Icons.local_taxi.codePoint: 'Taxi',
-      Icons.directions_bus.codePoint: 'Bus',
-      Icons.directions_subway.codePoint: 'Subway',
-      Icons.train.codePoint: 'Train',
-      Icons.two_wheeler.codePoint: 'Bike',
-      Icons.movie.codePoint: 'Movie',
-      Icons.theater_comedy.codePoint: 'Theater',
-      Icons.music_note.codePoint: 'Music',
-      Icons.sports_soccer.codePoint: 'Sports',
-      Icons.fitness_center.codePoint: 'Fitness',
-      Icons.medical_services.codePoint: 'MedicalServices',
-      Icons.local_hospital.codePoint: 'Hospital',
-      Icons.medication.codePoint: 'Medication',
-      Icons.school.codePoint: 'School',
-      Icons.book.codePoint: 'Book',
-      Icons.library_books.codePoint: 'Library',
-      Icons.flight.codePoint: 'Flight',
-      Icons.hotel.codePoint: 'Hotel',
-      Icons.luggage.codePoint: 'Luggage',
-      Icons.phone.codePoint: 'Phone',
-      Icons.phone_android.codePoint: 'Mobile',
-      Icons.wifi.codePoint: 'Internet',
-      Icons.tv.codePoint: 'TV',
-      Icons.computer.codePoint: 'Computer',
-      Icons.electric_bolt.codePoint: 'Electricity',
-      Icons.water_drop.codePoint: 'Water',
-      Icons.local_laundry_service.codePoint: 'Laundry',
-      Icons.pets.codePoint: 'Pets',
-      Icons.child_care.codePoint: 'ChildCare',
-      Icons.cake.codePoint: 'Gifts',
-      Icons.checkroom.codePoint: 'Clothing',
-      Icons.spa.codePoint: 'Beauty',
-      Icons.content_cut.codePoint: 'Haircut',
-      Icons.work.codePoint: 'Work',
-      Icons.business.codePoint: 'Business',
-      Icons.account_balance.codePoint: 'Bank',
-      Icons.savings.codePoint: 'Savings',
-      Icons.attach_money.codePoint: 'Money',
-      Icons.wallet.codePoint: 'Wallet',
-      Icons.credit_card.codePoint: 'CreditCard',
-      Icons.receipt.codePoint: 'Receipt',
-      Icons.category.codePoint: 'Category',
-    };
-    return iconMap[code] ?? 'Category';
-  }
-
   Future<void> _update() async {
     if (!_formKey.currentState!.validate()) return;
 
     // Convert iconCode to icon name
-    final iconName = _getIconNameFromCode(_selectedIconCode);
-    // Convert colorValue to hex string
+    final iconName = _iconNameFromCode(_selectedIconCode);
     final colorHex =
         '#${(_selectedColorValue & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';
 
@@ -740,6 +509,7 @@ class _EditCategoryScreenState extends State<EditCategoryScreen> {
       iconCode: _selectedIconCode,
       colorValue: _selectedColorValue,
       budgetLimit: _hasBudget ? double.tryParse(_budgetCtrl.text) : null,
+      clearBudget: !_hasBudget,
       updatedAt: DateTime.now(),
     );
 
@@ -755,4 +525,499 @@ class _EditCategoryScreenState extends State<EditCategoryScreen> {
       Navigator.pop(context);
     }
   }
+}
+
+// ── Shared icon/color data ───────────────────────────────────────────────────
+
+class _IconDef {
+  final IconData icon;
+  final String label;
+  const _IconDef(this.icon, this.label);
+}
+
+class _IconSection {
+  final String label;
+  final List<_IconDef> icons;
+  const _IconSection(this.label, this.icons);
+}
+
+const _kIconSections = <_IconSection>[
+  _IconSection('🇮🇳 India', [
+    _IconDef(Icons.electric_rickshaw, 'Auto Rickshaw'),
+    _IconDef(Icons.local_florist, 'Puja / Flowers'),
+    _IconDef(Icons.flare, 'Diwali / Deepam'),
+    _IconDef(Icons.fireplace, 'Havan / Holi'),
+    _IconDef(Icons.diamond, 'Jewellery / Gold'),
+    _IconDef(Icons.grain, 'Ration / Grains'),
+    _IconDef(Icons.emoji_food_beverage, 'Chai'),
+    _IconDef(Icons.brightness_7, 'Festival Lights'),
+    _IconDef(Icons.auto_awesome, 'Auspicious / Puja'),
+    _IconDef(Icons.water, 'Water Supply'),
+    _IconDef(Icons.wb_sunny, 'Pongal / Surya'),
+    _IconDef(Icons.nightlight_round, 'Eid / Moon'),
+    _IconDef(Icons.local_activity, 'Tickets / Events'),
+    _IconDef(Icons.colorize, 'Holi / Colours'),
+  ]),
+  _IconSection('🍽 Food & Dining', [
+    _IconDef(Icons.restaurant, 'Restaurant'),
+    _IconDef(Icons.fastfood, 'Fast Food'),
+    _IconDef(Icons.local_cafe, 'Cafe'),
+    _IconDef(Icons.local_pizza, 'Pizza'),
+    _IconDef(Icons.lunch_dining, 'Lunch'),
+    _IconDef(Icons.dinner_dining, 'Dinner'),
+    _IconDef(Icons.ramen_dining, 'Ramen'),
+    _IconDef(Icons.bakery_dining, 'Bakery'),
+    _IconDef(Icons.local_bar, 'Bar'),
+    _IconDef(Icons.wine_bar, 'Wine'),
+    _IconDef(Icons.icecream, 'Ice Cream'),
+    _IconDef(Icons.set_meal, 'Meal'),
+    _IconDef(Icons.kitchen, 'Kitchen'),
+    _IconDef(Icons.local_drink, 'Drinks'),
+  ]),
+  _IconSection('🛍 Shopping', [
+    _IconDef(Icons.shopping_cart, 'Shopping Cart'),
+    _IconDef(Icons.shopping_bag, 'Shopping Bag'),
+    _IconDef(Icons.store, 'Store'),
+    _IconDef(Icons.storefront, 'Storefront'),
+    _IconDef(Icons.local_grocery_store, 'Grocery'),
+    _IconDef(Icons.local_mall, 'Mall'),
+    _IconDef(Icons.sell, 'Sell'),
+    _IconDef(Icons.redeem, 'Redeem'),
+    _IconDef(Icons.discount, 'Discount'),
+    _IconDef(Icons.loyalty, 'Loyalty'),
+    _IconDef(Icons.card_giftcard, 'Gift Card'),
+    _IconDef(Icons.receipt_long, 'Receipt'),
+  ]),
+  _IconSection('🚗 Transport', [
+    _IconDef(Icons.directions_car, 'Car'),
+    _IconDef(Icons.local_gas_station, 'Gas Station'),
+    _IconDef(Icons.local_taxi, 'Taxi'),
+    _IconDef(Icons.directions_bus, 'Bus'),
+    _IconDef(Icons.directions_subway, 'Metro'),
+    _IconDef(Icons.train, 'Train'),
+    _IconDef(Icons.two_wheeler, 'Motorbike'),
+    _IconDef(Icons.directions_bike, 'Cycle'),
+    _IconDef(Icons.flight, 'Flight'),
+    _IconDef(Icons.electric_car, 'EV'),
+    _IconDef(Icons.commute, 'Commute'),
+    _IconDef(Icons.toll, 'Toll'),
+    _IconDef(Icons.local_parking, 'Parking'),
+    _IconDef(Icons.airport_shuttle, 'Shuttle'),
+  ]),
+  _IconSection('🏠 Housing', [
+    _IconDef(Icons.home, 'Home'),
+    _IconDef(Icons.house, 'House'),
+    _IconDef(Icons.apartment, 'Apartment'),
+    _IconDef(Icons.villa, 'Villa'),
+    _IconDef(Icons.chair, 'Furniture'),
+    _IconDef(Icons.bed, 'Bedroom'),
+    _IconDef(Icons.bathroom, 'Bathroom'),
+    _IconDef(Icons.garage, 'Garage'),
+    _IconDef(Icons.construction, 'Construction'),
+    _IconDef(Icons.handyman, 'Repairs'),
+    _IconDef(Icons.plumbing, 'Plumbing'),
+    _IconDef(Icons.local_laundry_service, 'Laundry'),
+    _IconDef(Icons.countertops, 'Countertop'),
+    _IconDef(Icons.yard, 'Garden'),
+  ]),
+  _IconSection('🎭 Entertainment', [
+    _IconDef(Icons.movie, 'Movie'),
+    _IconDef(Icons.theater_comedy, 'Theater'),
+    _IconDef(Icons.music_note, 'Music'),
+    _IconDef(Icons.headphones, 'Headphones'),
+    _IconDef(Icons.sports_soccer, 'Football'),
+    _IconDef(Icons.sports_basketball, 'Basketball'),
+    _IconDef(Icons.sports_cricket, 'Cricket'),
+    _IconDef(Icons.fitness_center, 'Gym'),
+    _IconDef(Icons.pool, 'Swimming'),
+    _IconDef(Icons.videogame_asset, 'Gaming'),
+    _IconDef(Icons.celebration, 'Party'),
+    _IconDef(Icons.nightlife, 'Nightlife'),
+    _IconDef(Icons.beach_access, 'Beach'),
+    _IconDef(Icons.attractions, 'Attractions'),
+    _IconDef(Icons.piano, 'Music Class'),
+    _IconDef(Icons.palette, 'Art'),
+  ]),
+  _IconSection('🏥 Health & Wellness', [
+    _IconDef(Icons.medical_services, 'Medical'),
+    _IconDef(Icons.local_hospital, 'Hospital'),
+    _IconDef(Icons.medication, 'Medicine'),
+    _IconDef(Icons.vaccines, 'Vaccine'),
+    _IconDef(Icons.spa, 'Spa'),
+    _IconDef(Icons.self_improvement, 'Meditation'),
+    _IconDef(Icons.psychology, 'Mental Health'),
+    _IconDef(Icons.favorite, 'Health'),
+    _IconDef(Icons.monitor_heart, 'Heart'),
+    _IconDef(Icons.healing, 'Dental'),
+    _IconDef(Icons.visibility, 'Vision'),
+    _IconDef(Icons.baby_changing_station, 'Baby'),
+  ]),
+  _IconSection('📚 Education', [
+    _IconDef(Icons.school, 'School'),
+    _IconDef(Icons.book, 'Book'),
+    _IconDef(Icons.library_books, 'Library'),
+    _IconDef(Icons.science, 'Science'),
+    _IconDef(Icons.calculate, 'Math'),
+    _IconDef(Icons.auto_stories, 'Stories'),
+    _IconDef(Icons.menu_book, 'Textbook'),
+    _IconDef(Icons.biotech, 'Research'),
+    _IconDef(Icons.code, 'Coding'),
+    _IconDef(Icons.architecture, 'Design'),
+  ]),
+  _IconSection('💰 Finance', [
+    _IconDef(Icons.account_balance, 'Bank'),
+    _IconDef(Icons.savings, 'Savings'),
+    _IconDef(Icons.attach_money, 'Money'),
+    _IconDef(Icons.wallet, 'Wallet'),
+    _IconDef(Icons.credit_card, 'Credit Card'),
+    _IconDef(Icons.receipt, 'Receipt'),
+    _IconDef(Icons.payments, 'Payments'),
+    _IconDef(Icons.currency_rupee, 'Rupee'),
+    _IconDef(Icons.trending_up, 'Investment'),
+    _IconDef(Icons.percent, 'Interest'),
+    _IconDef(Icons.request_quote, 'Quote'),
+    _IconDef(Icons.price_check, 'Price'),
+    _IconDef(Icons.currency_exchange, 'Exchange'),
+    _IconDef(Icons.account_balance_wallet, 'Wallet'),
+  ]),
+  _IconSection('👤 Personal', [
+    _IconDef(Icons.checkroom, 'Clothing'),
+    _IconDef(Icons.content_cut, 'Haircut'),
+    _IconDef(Icons.face_retouching_natural, 'Beauty'),
+    _IconDef(Icons.person, 'Personal'),
+    _IconDef(Icons.group, 'Friends'),
+    _IconDef(Icons.child_care, 'Child Care'),
+    _IconDef(Icons.elderly, 'Elderly'),
+    _IconDef(Icons.pets, 'Pets'),
+    _IconDef(Icons.cake, 'Birthday'),
+    _IconDef(Icons.volunteer_activism, 'Donation'),
+    _IconDef(Icons.card_giftcard, 'Gift'),
+    _IconDef(Icons.watch, 'Watch'),
+  ]),
+  _IconSection('⚡ Utilities & Bills', [
+    _IconDef(Icons.electric_bolt, 'Electricity'),
+    _IconDef(Icons.water_drop, 'Water'),
+    _IconDef(Icons.gas_meter, 'Gas'),
+    _IconDef(Icons.wifi, 'Internet'),
+    _IconDef(Icons.phone_android, 'Mobile'),
+    _IconDef(Icons.phone, 'Landline'),
+    _IconDef(Icons.tv, 'TV'),
+    _IconDef(Icons.computer, 'Computer'),
+    _IconDef(Icons.router, 'Router'),
+    _IconDef(Icons.security, 'Security'),
+    _IconDef(Icons.print, 'Print'),
+    _IconDef(Icons.notifications, 'Subscriptions'),
+  ]),
+  _IconSection('💼 Work & Business', [
+    _IconDef(Icons.work, 'Work'),
+    _IconDef(Icons.business, 'Business'),
+    _IconDef(Icons.business_center, 'Briefcase'),
+    _IconDef(Icons.meeting_room, 'Meeting'),
+    _IconDef(Icons.handshake, 'Partnership'),
+    _IconDef(Icons.analytics, 'Analytics'),
+    _IconDef(Icons.campaign, 'Marketing'),
+    _IconDef(Icons.real_estate_agent, 'Real Estate'),
+    _IconDef(Icons.corporate_fare, 'Corporate'),
+    _IconDef(Icons.assignment, 'Assignment'),
+    _IconDef(Icons.timeline, 'Timeline'),
+    _IconDef(Icons.manage_accounts, 'Accounts'),
+  ]),
+  _IconSection('📈 Income', [
+    _IconDef(Icons.trending_up, 'Salary'),
+    _IconDef(Icons.currency_rupee, 'Income'),
+    _IconDef(Icons.show_chart, 'Returns'),
+    _IconDef(Icons.account_balance_wallet, 'Earnings'),
+    _IconDef(Icons.payments, 'Received'),
+    _IconDef(Icons.stars, 'Bonus'),
+    _IconDef(Icons.emoji_events, 'Award'),
+    _IconDef(Icons.workspace_premium, 'Premium'),
+    _IconDef(Icons.monetization_on, 'Revenue'),
+    _IconDef(Icons.sell, 'Sales'),
+    _IconDef(Icons.agriculture, 'Agriculture'),
+  ]),
+  _IconSection('✈ Travel & Outdoors', [
+    _IconDef(Icons.hotel, 'Hotel'),
+    _IconDef(Icons.luggage, 'Luggage'),
+    _IconDef(Icons.map, 'Map'),
+    _IconDef(Icons.explore, 'Explore'),
+    _IconDef(Icons.terrain, 'Hiking'),
+    _IconDef(Icons.directions_boat, 'Boat'),
+    _IconDef(Icons.cabin, 'Cabin'),
+    _IconDef(Icons.nature, 'Nature'),
+    _IconDef(Icons.park, 'Park'),
+    _IconDef(Icons.photo_camera, 'Photography'),
+    _IconDef(Icons.travel_explore, 'Travel'),
+    _IconDef(Icons.language, 'International'),
+  ]),
+  _IconSection('🏛 Social & Community', [
+    _IconDef(Icons.church, 'Church'),
+    _IconDef(Icons.temple_hindu, 'Temple'),
+    _IconDef(Icons.mosque, 'Mosque'),
+    _IconDef(Icons.people, 'Community'),
+    _IconDef(Icons.family_restroom, 'Family'),
+    _IconDef(Icons.local_police, 'Safety'),
+    _IconDef(Icons.accessibility, 'Accessibility'),
+    _IconDef(Icons.sports_kabaddi, 'Kabaddi'),
+    _IconDef(Icons.flag, 'National'),
+    _IconDef(Icons.public, 'Social'),
+    _IconDef(Icons.category, 'Other'),
+  ]),
+];
+
+// Expanded color palette — 20 colors covering warm, cool, neutral tones
+const _kColorOptions = <Color>[
+  Color(0xFFEF4444), // Red
+  Color(0xFFF97316), // Orange
+  Color(0xFFF59E0B), // Amber
+  Color(0xFFEAB308), // Yellow
+  Color(0xFF84CC16), // Lime
+  Color(0xFF22C55E), // Green
+  Color(0xFF10B981), // Emerald
+  Color(0xFF14B8A6), // Teal
+  Color(0xFF06B6D4), // Cyan
+  Color(0xFF3B82F6), // Blue
+  Color(0xFF6366F1), // Indigo
+  Color(0xFF8B5CF6), // Violet
+  Color(0xFFA855F7), // Purple
+  Color(0xFFEC4899), // Pink
+  Color(0xFFF43F5E), // Rose
+  Color(0xFF78716C), // Warm Gray
+  Color(0xFF6B7280), // Cool Gray
+  Color(0xFF0F172A), // Slate Dark
+  Color(0xFF92400E), // Brown
+  Color(0xFF065F46), // Dark Green
+];
+
+// ── Icon name lookup (used by both Add and Edit screens) ────────────────────
+
+String _iconNameFromCode(int code) {
+  for (final section in _kIconSections) {
+    for (final def in section.icons) {
+      if (def.icon.codePoint == code) return def.label.replaceAll(' ', '');
+    }
+  }
+  return 'Category';
+}
+
+// ── Icon picker widget (collapsible sections) ────────────────────────────────
+
+class _IconPickerWidget extends StatefulWidget {
+  final int selectedCode;
+  final void Function(int) onSelect;
+
+  const _IconPickerWidget({
+    required this.selectedCode,
+    required this.onSelect,
+  });
+
+  @override
+  State<_IconPickerWidget> createState() => _IconPickerWidgetState();
+}
+
+class _IconPickerWidgetState extends State<_IconPickerWidget> {
+  late final List<bool> _expanded;
+
+  @override
+  void initState() {
+    super.initState();
+    // All collapsed except the section that already contains the selected icon
+    _expanded = List.generate(_kIconSections.length, (i) {
+      return _kIconSections[i].icons
+          .any((d) => d.icon.codePoint == widget.selectedCode);
+    });
+    // If no section matched (new form, default icon), collapse all
+    if (!_expanded.contains(true)) {
+      for (int i = 0; i < _expanded.length; i++) {
+        _expanded[i] = false;
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: List.generate(_kIconSections.length, (i) {
+        final section = _kIconSections[i];
+        final isOpen = _expanded[i];
+        // Check if this section has the selected icon
+        final hasSelected = section.icons
+            .any((d) => d.icon.codePoint == widget.selectedCode);
+
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // ── Section header ──────────────────────────────────────────
+            InkWell(
+              borderRadius: BorderRadius.circular(10),
+              onTap: () => setState(() => _expanded[i] = !_expanded[i]),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        section.label,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: hasSelected
+                              ? cs.primary
+                              : cs.onSurface.withValues(alpha: 0.65),
+                        ),
+                      ),
+                    ),
+                    if (hasSelected && !isOpen)
+                      Container(
+                        margin: const EdgeInsets.only(right: 6),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 7, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: cs.primaryContainer,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          'Selected',
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w600,
+                            color: cs.primary,
+                          ),
+                        ),
+                      ),
+                    Icon(
+                      isOpen
+                          ? Icons.keyboard_arrow_up
+                          : Icons.keyboard_arrow_down,
+                      size: 20,
+                      color: cs.onSurface.withValues(alpha: 0.5),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            // ── Icons grid (shown only when expanded) ───────────────────
+            if (isOpen)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 10,
+                  children: section.icons.map((def) {
+                    final selected =
+                        widget.selectedCode == def.icon.codePoint;
+                    return GestureDetector(
+                      onTap: () => widget.onSelect(def.icon.codePoint),
+                      child: SizedBox(
+                        width: 52,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            AnimatedContainer(
+                              duration: const Duration(milliseconds: 120),
+                              width: 46,
+                              height: 46,
+                              decoration: BoxDecoration(
+                                color: selected
+                                    ? cs.primary
+                                    : cs.surfaceContainerHighest,
+                                borderRadius: BorderRadius.circular(10),
+                                border: selected
+                                    ? Border.all(
+                                        color: cs.primary
+                                            .withValues(alpha: 0.4),
+                                        width: 2,
+                                      )
+                                    : Border.all(color: cs.outlineVariant),
+                                boxShadow: selected
+                                    ? [
+                                        BoxShadow(
+                                          color: cs.primary
+                                              .withValues(alpha: 0.3),
+                                          blurRadius: 6,
+                                          offset: const Offset(0, 2),
+                                        ),
+                                      ]
+                                    : null,
+                              ),
+                              child: Icon(
+                                def.icon,
+                                size: 22,
+                                color: selected
+                                    ? Colors.white
+                                    : cs.onSurfaceVariant,
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              def.label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 9,
+                                fontWeight: selected
+                                    ? FontWeight.w700
+                                    : FontWeight.w400,
+                                color: selected
+                                    ? cs.primary
+                                    : cs.onSurface.withValues(alpha: 0.55),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ),
+            Divider(height: 1, color: cs.outlineVariant.withValues(alpha: 0.5)),
+          ],
+        );
+      }),
+    );
+  }
+}
+
+// ── Shared color picker widget ───────────────────────────────────────────────
+
+Widget _buildColorPicker(
+  BuildContext context,
+  int selectedColorValue,
+  void Function(int) onSelect,
+) {
+  return Wrap(
+    spacing: 10,
+    runSpacing: 10,
+    children: _kColorOptions.map((color) {
+      final selected = selectedColorValue == color.toARGB32();
+      return GestureDetector(
+        onTap: () => onSelect(color.toARGB32()),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 120),
+          width: 38,
+          height: 38,
+          decoration: BoxDecoration(
+            color: color,
+            shape: BoxShape.circle,
+            border: Border.all(
+              color: selected
+                  ? Theme.of(context).colorScheme.onSurface
+                  : Colors.transparent,
+              width: 2.5,
+            ),
+            boxShadow: selected
+                ? [BoxShadow(color: color.withValues(alpha: 0.5), blurRadius: 6)]
+                : null,
+          ),
+          child: selected
+              ? const Icon(Icons.check, color: Colors.white, size: 18)
+              : null,
+        ),
+      );
+    }).toList(),
+  );
 }

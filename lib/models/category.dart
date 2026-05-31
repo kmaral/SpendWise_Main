@@ -33,69 +33,10 @@ class Category {
 
   // Getters for UI
   IconData get iconData {
-    // Map icon codes to predefined constant IconData
+    // Construct IconData directly from codePoint — works for any Material icon.
+    // All Icons.xxx constants are just IconData(codePoint, fontFamily: 'MaterialIcons').
     if (iconCode != null) {
-      // Use a map of common Material Icons code points to their constants
-      const iconCodeMap = {
-        0xe59c: Icons.shopping_cart,
-        0xe8cb: Icons.shopping_bag,
-        0xe8d1: Icons.store,
-        0xe56c: Icons.restaurant,
-        0xe57a: Icons.fastfood,
-        0xe541: Icons.local_cafe,
-        0xe558: Icons.local_pizza,
-        0xe556: Icons.lunch_dining,
-        0xe533: Icons.dinner_dining,
-        0xe318: Icons.home,
-        0xe3bf: Icons.house,
-        0xe25a: Icons.apartment,
-        0xe531: Icons.directions_car,
-        0xe542: Icons.local_gas_station,
-        0xe559: Icons.local_taxi,
-        0xe530: Icons.directions_bus,
-        0xe56f: Icons.directions_subway,
-        0xe570: Icons.train,
-        0xe515: Icons.two_wheeler,
-        0xe405: Icons.movie,
-        0xe8da: Icons.theater_comedy,
-        0xe3a1: Icons.music_note,
-        0xe8fd: Icons.sports_soccer,
-        0xe25e: Icons.fitness_center,
-        0xe3af: Icons.medical_services,
-        0xe548: Icons.local_hospital,
-        0xeffa: Icons.medication,
-        0xe80c: Icons.school,
-        0xe865: Icons.book,
-        0xe02f: Icons.library_books,
-        0xe539: Icons.flight,
-        0xe549: Icons.hotel,
-        0xe9c4: Icons.luggage,
-        0xe0b0: Icons.phone,
-        0xe32c: Icons.phone_android,
-        0xeb84: Icons.wifi,
-        0xe333: Icons.tv,
-        0xe30a: Icons.computer,
-        0xec1c: Icons.electric_bolt,
-        0xe798: Icons.water_drop,
-        0xe53e: Icons.local_laundry_service,
-        0xe91d: Icons.pets,
-        0xe3fb: Icons.child_care,
-        0xe7e9: Icons.cake,
-        0xe638: Icons.checkroom,
-        0xe85e: Icons.spa,
-        0xe14e: Icons.content_cut,
-        0xe8f9: Icons.work,
-        0xe0af: Icons.business,
-        0xe84f: Icons.account_balance,
-        0xe2eb: Icons.savings,
-        0xe227: Icons.attach_money,
-        0xf8ff: Icons.wallet,
-        0xe870: Icons.credit_card,
-        0xeae8: Icons.receipt,
-        0xe574: Icons.category,
-      };
-
-      return iconCodeMap[iconCode] ?? Icons.category;
+      return IconData(iconCode!, fontFamily: 'MaterialIcons');
     }
 
     // Try to parse icon string to IconData
@@ -188,6 +129,9 @@ class Category {
     DateTime? updatedAt,
     int? iconCode,
     int? colorValue,
+    String? profileId,
+    String? groupId,
+    bool clearBudget = false,
   }) {
     return Category(
       id: id ?? this.id,
@@ -195,11 +139,13 @@ class Category {
       icon: icon ?? this.icon,
       color: color ?? this.color,
       type: type ?? this.type,
-      budgetLimit: budgetLimit ?? this.budgetLimit,
+      budgetLimit: clearBudget ? null : (budgetLimit ?? this.budgetLimit),
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
       iconCode: iconCode ?? this.iconCode,
       colorValue: colorValue ?? this.colorValue,
+      profileId: profileId ?? this.profileId,
+      groupId: groupId ?? this.groupId,
     );
   }
 
@@ -220,30 +166,30 @@ class Category {
   };
 
   factory Category.fromJson(Map<String, dynamic> json) {
-    // Handle both old format (iconCode/colorValue) and new format (icon/color)
-    final hasOldFormat =
-        json.containsKey('iconCode') && json.containsKey('colorValue');
-    final hasNewFormat = json.containsKey('icon') && json.containsKey('color');
+    // Always read every field that exists — no format detection.
+    // toJson writes both icon/color AND iconCode/colorValue, so the old
+    // hasNewFormat branch was silently dropping iconCode on every load.
+    final iconCodeVal = json['iconCode'] as int?;
+    final colorValueVal = json['colorValue'] as int?;
 
-    String iconStr;
-    String colorStr;
-    int? iconCodeVal;
-    int? colorValueVal;
-
-    if (hasNewFormat) {
-      // Firebase format
+    // Derive icon string: prefer explicit field, fall back for legacy records
+    // that only had iconCode with no icon string.
+    final String iconStr;
+    if (json.containsKey('icon') && json['icon'] != null) {
       iconStr = json['icon'] as String;
+    } else {
+      iconStr = 'Category';
+    }
+
+    // Derive color string: prefer explicit field, synthesise from colorValue
+    // for records that pre-date the hex color field.
+    final String colorStr;
+    if (json.containsKey('color') && json['color'] != null) {
       colorStr = json['color'] as String;
-    } else if (hasOldFormat) {
-      // Old local storage format - convert to new format
-      iconCodeVal = json['iconCode'] as int;
-      colorValueVal = json['colorValue'] as int;
-      iconStr = 'Unknown'; // Placeholder
+    } else if (colorValueVal != null) {
       colorStr =
           '#${(colorValueVal & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';
     } else {
-      // Default values
-      iconStr = 'Category';
       colorStr = '#2196F3';
     }
 

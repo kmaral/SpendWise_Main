@@ -260,25 +260,9 @@ class _ReportsScreenState extends State<ReportsScreen> {
       m.list.add(t);
     }
 
-    final totalIncome = yearTrans
-        .where((t) => t.type == 'income')
-        .fold(0.0, (s, t) => s + t.amount);
-    final totalExpense = yearTrans
-        .where((t) => t.type == 'expense')
-        .fold(0.0, (s, t) => s + t.amount);
-
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
       children: [
-        // _SummaryCard(
-        //   label: _selectedDate.year.toString(),
-        //   income: totalIncome,
-        //   expense: totalExpense,
-        //   count: yearTrans.length,
-        //   currency: widget.currency,
-        // ),
-        // const SizedBox(height: 16),
-
         // Chart card with bar / line toggle
         Card(
           elevation: 0,

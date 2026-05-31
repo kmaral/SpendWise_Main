@@ -177,6 +177,19 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
       appBar: AppBar(
         title: const Text('Investments'),
         centerTitle: false,
+        elevation: 0,
+        flexibleSpace: Container(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              colors: [
+                Theme.of(context).colorScheme.primary,
+                Theme.of(context).colorScheme.secondary,
+              ],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
+          ),
+        ),
         actions: [
           IconButton(
             tooltip: 'Export to Excel',
@@ -986,6 +999,21 @@ class _InvestmentFormScreenState extends State<_InvestmentFormScreen> {
                 ? 'Add Purchase — ${widget.prefill!.name}'
                 : 'Add Investment'),
         centerTitle: false,
+        elevation: 0,
+        flexibleSpace: Builder(
+          builder: (ctx) => Container(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: [
+                  Theme.of(ctx).colorScheme.primary,
+                  Theme.of(ctx).colorScheme.secondary,
+                ],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              ),
+            ),
+          ),
+        ),
         actions: [
           TextButton(
             onPressed: _saving ? null : _save,
