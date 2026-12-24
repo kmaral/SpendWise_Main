@@ -4,7 +4,10 @@ import 'package:intl/intl.dart';
 
 import '../../data/data_manager.dart';
 import '../../models/investment.dart';
+import '../../theme/app_colors.dart';
 import '../../utils/excel_helper.dart';
+import '../../widgets/empty_state.dart';
+import '../../utils/money_format.dart';
 
 // ── Type metadata ─────────────────────────────────────────────────────────────
 
@@ -18,7 +21,7 @@ class _TypeMeta {
 const _typeMeta = <String, _TypeMeta>{
   'mutual_fund': _TypeMeta('Mutual Fund',       Icons.auto_graph,       Color(0xFF8B5CF6)),
   'sip':         _TypeMeta('SIP',               Icons.repeat,           Color(0xFF3B82F6)),
-  'stocks':      _TypeMeta('Stocks',            Icons.show_chart,       Color(0xFF10B981)),
+  'stocks':      _TypeMeta('Stocks',            Icons.show_chart,       Color(0xFF16A34A)),
   'gold':        _TypeMeta('Gold',              Icons.workspace_premium, Color(0xFFD97706)),
   'silver':      _TypeMeta('Silver',            Icons.circle_outlined,  Color(0xFF6B7280)),
   'fd':          _TypeMeta('Fixed Deposit',     Icons.lock_clock,       Color(0xFFF59E0B)),
@@ -88,7 +91,7 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
               child: const Text('Cancel')),
           FilledButton(
             style: FilledButton.styleFrom(
-                backgroundColor: const Color(0xFFEF4444)),
+                backgroundColor: AppColors.expense(context)),
             onPressed: () => Navigator.pop(context, true),
             child: const Text('Delete'),
           ),
@@ -180,23 +183,16 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
         elevation: 0,
         flexibleSpace: Container(
           decoration: BoxDecoration(
-            gradient: LinearGradient(
-              colors: [
-                Theme.of(context).colorScheme.primary,
-                Theme.of(context).colorScheme.secondary,
-              ],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-            ),
+            gradient: HeaderColors.gradientOf(context),
           ),
         ),
         actions: [
-          IconButton(
-            tooltip: 'Export to Excel',
-            icon: const Icon(Icons.download),
-            onPressed:
-                _investments.isEmpty ? null : () => _exportExcel(),
-          ),
+          if (_investments.isNotEmpty)
+            IconButton(
+              tooltip: 'Export to Excel',
+              icon: const Icon(Icons.download),
+              onPressed: _exportExcel,
+            ),
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
@@ -249,24 +245,12 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
 
   Widget _emptyState() {
     return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(Icons.show_chart, size: 72, color: Colors.grey[400]),
-          const SizedBox(height: 16),
-          Text('No investments yet',
-              style: TextStyle(fontSize: 18, color: Colors.grey[600])),
-          const SizedBox(height: 8),
-          Text('Tap + to add mutual funds, SIPs, stocks, FDs and more',
-              style: TextStyle(fontSize: 13, color: Colors.grey[500]),
-              textAlign: TextAlign.center),
-          const SizedBox(height: 24),
-          FilledButton.icon(
-            onPressed: () => _openForm(),
-            icon: const Icon(Icons.add),
-            label: const Text('Add Investment'),
-          ),
-        ],
+      child: EmptyState(
+        icon: Icons.show_chart,
+        title: 'No investments yet',
+        subtitle: 'Tap + to add mutual funds, SIPs, stocks, FDs and more',
+        actionLabel: 'Add Investment',
+        onAction: _openForm,
       ),
     );
   }
@@ -293,8 +277,10 @@ class _SummaryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final gainColor =
-        totalGain >= 0 ? const Color(0xFF10B981) : const Color(0xFFEF4444);
+    final cs = Theme.of(context).colorScheme;
+    final gainColor = totalGain >= 0
+        ? AppColors.income(context)
+        : AppColors.expense(context);
     return Card(
       elevation: 0,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
@@ -302,8 +288,8 @@ class _SummaryCard extends StatelessWidget {
         decoration: BoxDecoration(
           gradient: LinearGradient(
             colors: [
-              const Color(0xFF6366F1).withValues(alpha: 0.15),
-              const Color(0xFF8B5CF6).withValues(alpha: 0.10),
+              cs.primary.withValues(alpha: 0.15),
+              cs.secondary.withValues(alpha: 0.10),
             ],
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
@@ -318,8 +304,7 @@ class _SummaryCard extends StatelessWidget {
                 Container(
                   padding: const EdgeInsets.all(8),
                   decoration: BoxDecoration(
-                    gradient: const LinearGradient(
-                        colors: [Color(0xFF6366F1), Color(0xFF8B5CF6)]),
+                    gradient: HeaderColors.gradientOf(context),
                     borderRadius: BorderRadius.circular(12),
                   ),
                   child: const Icon(Icons.show_chart,
@@ -336,7 +321,8 @@ class _SummaryCard extends StatelessWidget {
                             ?.copyWith(fontWeight: FontWeight.bold)),
                     Text('$count investment${count != 1 ? 's' : ''}',
                         style: TextStyle(
-                            fontSize: 12, color: Colors.grey[600])),
+                            fontSize: 12,
+                            color: cs.onSurface.withValues(alpha: 0.6))),
                   ],
                 ),
               ],
@@ -346,11 +332,11 @@ class _SummaryCard extends StatelessWidget {
               children: [
                 Expanded(
                     child: _chip('Invested', totalInvested,
-                        const Color(0xFF6366F1), currency)),
+                        cs.primary, currency)),
                 const SizedBox(width: 8),
                 Expanded(
                     child: _chip('Current', totalCurrent,
-                        const Color(0xFF3B82F6), currency)),
+                        cs.onSurface, currency)),
                 const SizedBox(width: 8),
                 Expanded(
                     child: _gainChip(
@@ -379,9 +365,12 @@ class _SummaryCard extends StatelessWidget {
                   color: color.withValues(alpha: 0.85),
                   fontWeight: FontWeight.w600)),
           const SizedBox(height: 3),
-          Text('$currency${amount.toStringAsFixed(0)}',
-              style: TextStyle(
-                  fontSize: 13, fontWeight: FontWeight.bold, color: color)),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(formatMoney(amount, currency, decimals: 0),
+                style: TextStyle(
+                    fontSize: 13, fontWeight: FontWeight.bold, color: color)),
+          ),
         ],
       ),
     );
@@ -404,10 +393,11 @@ class _SummaryCard extends StatelessWidget {
                   color: color.withValues(alpha: 0.85),
                   fontWeight: FontWeight.w600)),
           const SizedBox(height: 3),
-          Text(
-            '${gain >= 0 ? '+' : ''}$currency${gain.toStringAsFixed(0)}',
-            style: TextStyle(
-                fontSize: 13, fontWeight: FontWeight.bold, color: color),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text('${gain >= 0 ? '+' : ''}${formatMoney(gain, currency, decimals: 0)}',
+                style: TextStyle(
+                    fontSize: 13, fontWeight: FontWeight.bold, color: color)),
           ),
           Text('${pct >= 0 ? '+' : ''}${pct.toStringAsFixed(1)}%',
               style: TextStyle(fontSize: 9, color: color)),
@@ -474,7 +464,7 @@ class _TypeSection extends StatelessWidget {
                         fontWeight: FontWeight.bold, fontSize: 14)),
               ),
               Text(
-                '$currency${sectionCurrent.toStringAsFixed(0)}',
+                formatMoney(sectionCurrent, currency, decimals: 0),
                 style: TextStyle(
                     fontWeight: FontWeight.bold,
                     fontSize: 13,
@@ -504,8 +494,8 @@ class _TypeSection extends StatelessWidget {
                 lots.fold(0.0, (s, i) => s + i.currentValue);
             final groupGain = groupCurrent - groupInvested;
             final groupGainColor = groupGain >= 0
-                ? const Color(0xFF10B981)
-                : const Color(0xFFEF4444);
+                ? AppColors.income(context)
+                : AppColors.expense(context);
             return Padding(
               padding: const EdgeInsets.only(bottom: 10),
               child: Column(
@@ -543,7 +533,10 @@ class _TypeSection extends StatelessWidget {
                               Text('${lots.length} lots',
                                   style: TextStyle(
                                       fontSize: 11,
-                                      color: Colors.grey[500])),
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .onSurface
+                                          .withValues(alpha: 0.55))),
                             ],
                           ),
                         ),
@@ -551,13 +544,13 @@ class _TypeSection extends StatelessWidget {
                           crossAxisAlignment: CrossAxisAlignment.end,
                           children: [
                             Text(
-                              '$currency${groupCurrent.toStringAsFixed(0)}',
+                              formatMoney(groupCurrent, currency, decimals: 0),
                               style: const TextStyle(
                                   fontWeight: FontWeight.bold,
                                   fontSize: 13),
                             ),
                             Text(
-                              '${groupGain >= 0 ? '+' : ''}$currency${groupGain.toStringAsFixed(0)}',
+                              '${groupGain >= 0 ? '+' : ''}${formatMoney(groupGain, currency, decimals: 0)}',
                               style: TextStyle(
                                   fontSize: 11,
                                   fontWeight: FontWeight.w600,
@@ -614,9 +607,10 @@ class _InvestmentCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final meta = _meta(investment.type);
+    final cs = Theme.of(context).colorScheme;
     final gainColor = investment.isPositive
-        ? const Color(0xFF10B981)
-        : const Color(0xFFEF4444);
+        ? AppColors.income(context)
+        : AppColors.expense(context);
 
     return Card(
       margin: const EdgeInsets.only(bottom: 10),
@@ -653,7 +647,8 @@ class _InvestmentCard extends StatelessWidget {
                           Row(
                             children: [
                               Icon(Icons.calendar_today,
-                                  size: 12, color: Colors.grey[500]),
+                                  size: 12,
+                                  color: cs.onSurface.withValues(alpha: 0.55)),
                               const SizedBox(width: 4),
                               Text(
                                 DateFormat('dd MMM yyyy')
@@ -672,24 +667,28 @@ class _InvestmentCard extends StatelessWidget {
                         if (!showNameAsLotDate && investment.fundName != null)
                           Text(investment.fundName!,
                               style: TextStyle(
-                                  fontSize: 11, color: Colors.grey[500]),
+                                  fontSize: 11,
+                                  color: cs.onSurface.withValues(alpha: 0.55)),
                               overflow: TextOverflow.ellipsis),
                         if (!showNameAsLotDate && investment.symbol != null)
                           Text(investment.symbol!,
                               style: TextStyle(
-                                  fontSize: 11, color: Colors.grey[500])),
+                                  fontSize: 11,
+                                  color: cs.onSurface.withValues(alpha: 0.55))),
                         if (!showNameAsLotDate)
                           // Show purchase date on single-lot cards too
                           Row(
                             children: [
                               Icon(Icons.calendar_today,
-                                  size: 11, color: Colors.grey[400]),
+                                  size: 11,
+                                  color: cs.onSurface.withValues(alpha: 0.45)),
                               const SizedBox(width: 3),
                               Text(
                                 DateFormat('dd MMM yyyy')
                                     .format(investment.startDate),
                                 style: TextStyle(
-                                    fontSize: 11, color: Colors.grey[500]),
+                                    fontSize: 11,
+                                    color: cs.onSurface.withValues(alpha: 0.55)),
                               ),
                             ],
                           ),
@@ -703,14 +702,14 @@ class _InvestmentCard extends StatelessWidget {
                       if (v == 'delete') onDelete();
                     },
                     itemBuilder: (_) => [
-                      const PopupMenuItem(
+                      PopupMenuItem(
                           value: 'add',
                           child: Row(children: [
                             Icon(Icons.add_circle_outline,
-                                size: 18, color: Color(0xFF6366F1)),
-                            SizedBox(width: 8),
+                                size: 18, color: cs.primary),
+                            const SizedBox(width: 8),
                             Text('Add Purchase',
-                                style: TextStyle(color: Color(0xFF6366F1))),
+                                style: TextStyle(color: cs.primary)),
                           ])),
                       const PopupMenuItem(
                           value: 'edit',
@@ -719,19 +718,19 @@ class _InvestmentCard extends StatelessWidget {
                             SizedBox(width: 8),
                             Text('Edit'),
                           ])),
-                      const PopupMenuItem(
+                      PopupMenuItem(
                           value: 'delete',
                           child: Row(children: [
                             Icon(Icons.delete_outline,
-                                size: 18, color: Color(0xFFEF4444)),
-                            SizedBox(width: 8),
+                                size: 18, color: AppColors.expense(context)),
+                            const SizedBox(width: 8),
                             Text('Delete',
-                                style:
-                                    TextStyle(color: Color(0xFFEF4444))),
+                                style: TextStyle(
+                                    color: AppColors.expense(context))),
                           ])),
                     ],
                     icon: Icon(Icons.more_vert,
-                        size: 20, color: Colors.grey[500]),
+                        size: 20, color: cs.onSurface.withValues(alpha: 0.55)),
                   ),
                 ],
               ),
@@ -739,13 +738,13 @@ class _InvestmentCard extends StatelessWidget {
               Row(
                 children: [
                   Expanded(
-                      child: _amtCol('Invested',
+                      child: _amtCol(context, 'Invested',
                           investment.investedAmount, meta.color, currency)),
                   Expanded(
-                      child: _amtCol('Current Value',
-                          investment.currentValue, const Color(0xFF3B82F6), currency)),
+                      child: _amtCol(context, 'Current Value',
+                          investment.currentValue, cs.onSurface, currency)),
                   Expanded(
-                      child: _gainCol(investment.gainLoss,
+                      child: _gainCol(context, investment.gainLoss,
                           investment.gainLossPct, gainColor, currency)),
                 ],
               ),
@@ -754,13 +753,15 @@ class _InvestmentCard extends StatelessWidget {
                   padding: const EdgeInsets.only(top: 8),
                   child: Row(
                     children: [
-                      Icon(Icons.repeat, size: 13, color: Colors.grey[500]),
+                      Icon(Icons.repeat,
+                          size: 13, color: cs.onSurface.withValues(alpha: 0.55)),
                       const SizedBox(width: 4),
                       Text(
-                        '$currency${investment.sipAmount!.toStringAsFixed(0)}/month'
+                        '${formatMoney(investment.sipAmount!, currency, decimals: 0)}/month'
                         '${investment.sipDate != null ? ' · ${_ordinal(investment.sipDate!)}' : ''}',
                         style: TextStyle(
-                            fontSize: 11, color: Colors.grey[500]),
+                            fontSize: 11,
+                            color: cs.onSurface.withValues(alpha: 0.55)),
                       ),
                       const SizedBox(width: 8),
                       Container(
@@ -768,8 +769,8 @@ class _InvestmentCard extends StatelessWidget {
                             horizontal: 6, vertical: 2),
                         decoration: BoxDecoration(
                           color: investment.isSipActive
-                              ? const Color(0xFF10B981).withValues(alpha: 0.1)
-                              : Colors.grey.withValues(alpha: 0.1),
+                              ? AppColors.income(context).withValues(alpha: 0.1)
+                              : cs.onSurface.withValues(alpha: 0.08),
                           borderRadius: BorderRadius.circular(6),
                         ),
                         child: Text(
@@ -778,8 +779,8 @@ class _InvestmentCard extends StatelessWidget {
                               fontSize: 10,
                               fontWeight: FontWeight.bold,
                               color: investment.isSipActive
-                                  ? const Color(0xFF10B981)
-                                  : Colors.grey),
+                                  ? AppColors.income(context)
+                                  : cs.onSurface.withValues(alpha: 0.55)),
                         ),
                       ),
                     ],
@@ -790,12 +791,14 @@ class _InvestmentCard extends StatelessWidget {
                   padding: const EdgeInsets.only(top: 6),
                   child: Row(
                     children: [
-                      Icon(Icons.event, size: 13, color: Colors.grey[500]),
+                      Icon(Icons.event,
+                          size: 13, color: cs.onSurface.withValues(alpha: 0.55)),
                       const SizedBox(width: 4),
                       Text(
                         'Matures: ${DateFormat('dd MMM yyyy').format(investment.maturityDate!)}',
                         style: TextStyle(
-                            fontSize: 11, color: Colors.grey[500]),
+                            fontSize: 11,
+                            color: cs.onSurface.withValues(alpha: 0.55)),
                       ),
                     ],
                   ),
@@ -808,17 +811,18 @@ class _InvestmentCard extends StatelessWidget {
   }
 
   Widget _amtCol(
-      String label, double amount, Color color, String currency) {
+      BuildContext context, String label, double amount, Color color, String currency) {
+    final cs = Theme.of(context).colorScheme;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(label,
             style: TextStyle(
                 fontSize: 10,
-                color: Colors.grey[500],
+                color: cs.onSurface.withValues(alpha: 0.55),
                 fontWeight: FontWeight.w500)),
         const SizedBox(height: 2),
-        Text('$currency${amount.toStringAsFixed(0)}',
+        Text(formatMoney(amount, currency, decimals: 0),
             style: TextStyle(
                 fontSize: 13, fontWeight: FontWeight.bold, color: color)),
       ],
@@ -826,18 +830,19 @@ class _InvestmentCard extends StatelessWidget {
   }
 
   Widget _gainCol(
-      double gain, double pct, Color color, String currency) {
+      BuildContext context, double gain, double pct, Color color, String currency) {
+    final cs = Theme.of(context).colorScheme;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text('Gain/Loss',
             style: TextStyle(
                 fontSize: 10,
-                color: Colors.grey[500],
+                color: cs.onSurface.withValues(alpha: 0.55),
                 fontWeight: FontWeight.w500)),
         const SizedBox(height: 2),
         Text(
-          '${gain >= 0 ? '+' : ''}$currency${gain.toStringAsFixed(0)}',
+          '${gain >= 0 ? '+' : ''}${formatMoney(gain, currency, decimals: 0)}',
           style: TextStyle(
               fontSize: 13, fontWeight: FontWeight.bold, color: color),
         ),
@@ -913,9 +918,9 @@ class _InvestmentFormScreenState extends State<_InvestmentFormScreen> {
 
     // Financial fields: filled only when editing, blank for a new lot
     _invested = TextEditingController(
-        text: e != null ? e.investedAmount.toStringAsFixed(0) : '');
+        text: e != null ? editableNumber(e.investedAmount) : '');
     _current = TextEditingController(
-        text: e != null ? e.currentValue.toStringAsFixed(0) : '');
+        text: e != null ? editableNumber(e.currentValue) : '');
     _units = TextEditingController(
         text: e?.units != null ? e!.units!.toString() : '');
     _nav = TextEditingController(
@@ -928,7 +933,7 @@ class _InvestmentFormScreenState extends State<_InvestmentFormScreen> {
         TextEditingController(text: e?.folioNumber ?? p?.folioNumber ?? '');
     _sipAmount = TextEditingController(
         text: (e?.sipAmount ?? p?.sipAmount) != null
-            ? (e?.sipAmount ?? p!.sipAmount)!.toStringAsFixed(0)
+            ? editableNumber(e?.sipAmount ?? p!.sipAmount)
             : '');
     _sipDate = TextEditingController(
         text: (e?.sipDate ?? p?.sipDate)?.toString() ?? '');
@@ -977,6 +982,8 @@ class _InvestmentFormScreenState extends State<_InvestmentFormScreen> {
       symbol: _symbol.text.trim().isEmpty ? null : _symbol.text.trim().toUpperCase(),
       avgBuyPrice: double.tryParse(_avgPrice.text),
       notes: _notes.text.trim().isEmpty ? null : _notes.text.trim(),
+      profileId: widget.existing?.profileId,
+      createdAt: widget.existing?.createdAt,
     );
     await DataManager.saveInvestment(inv);
     if (mounted) Navigator.pop(context);
@@ -1003,14 +1010,7 @@ class _InvestmentFormScreenState extends State<_InvestmentFormScreen> {
         flexibleSpace: Builder(
           builder: (ctx) => Container(
             decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: [
-                  Theme.of(ctx).colorScheme.primary,
-                  Theme.of(ctx).colorScheme.secondary,
-                ],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
+              gradient: HeaderColors.gradientOf(ctx),
             ),
           ),
         ),
@@ -1020,17 +1020,20 @@ class _InvestmentFormScreenState extends State<_InvestmentFormScreen> {
             child: _saving
                 ? const SizedBox(
                     width: 18, height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2))
-                : Text('Save',
+                    child: CircularProgressIndicator(
+                        strokeWidth: 2, color: Colors.white))
+                : const Text('Save',
                     style: TextStyle(
                         fontWeight: FontWeight.bold,
-                        color: Theme.of(context).colorScheme.primary)),
+                        color: Colors.white)),
           ),
         ],
       ),
       body: Form(
         key: _formKey,
         child: ListView(
+          // Keeps every field built, so validate() checks scrolled-off ones.
+          cacheExtent: 10000,
           padding: const EdgeInsets.all(16),
           children: [
             // ── Type picker ──────────────────────────────────────────────
@@ -1112,8 +1115,12 @@ class _InvestmentFormScreenState extends State<_InvestmentFormScreen> {
                         final d = await showDatePicker(
                           context: context,
                           initialDate: _maturityDate ?? DateTime.now().add(const Duration(days: 365)),
-                          firstDate: DateTime.now(),
-                          lastDate: DateTime(2060),
+                          // From the start date, so an already matured
+                          // deposit can still be opened and corrected.
+                          firstDate: (_maturityDate?.isBefore(_startDate) ?? false)
+                              ? _maturityDate!
+                              : _startDate,
+                          lastDate: DateTime(2100),
                         );
                         if (d != null) setState(() => _maturityDate = d);
                       },

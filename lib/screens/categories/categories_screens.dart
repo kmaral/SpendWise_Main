@@ -3,6 +3,9 @@ import 'package:flutter/material.dart';
 
 import '../../data/data_manager.dart';
 import '../../models/models.dart';
+import '../../widgets/empty_state.dart';
+import '../../theme/app_colors.dart';
+import '../../utils/money_format.dart';
 
 class CategoriesScreen extends StatefulWidget {
   final String currency;
@@ -69,14 +72,7 @@ class _CategoriesScreenState extends State<CategoriesScreen>
         elevation: 0,
         flexibleSpace: Container(
           decoration: BoxDecoration(
-            gradient: LinearGradient(
-              colors: [
-                Theme.of(context).colorScheme.primary,
-                Theme.of(context).colorScheme.secondary,
-              ],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-            ),
+            gradient: HeaderColors.gradientOf(context),
           ),
         ),
         bottom: TabBar(
@@ -129,25 +125,10 @@ class _CategoriesScreenState extends State<CategoriesScreen>
   Widget _buildCategoryList(List<Category> cats, String type) {
     if (cats.isEmpty) {
       return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              type == 'expense' ? Icons.arrow_upward : Icons.arrow_downward,
-              size: 64,
-              color: Colors.grey[400],
-            ),
-            const SizedBox(height: 16),
-            Text(
-              'No ${type == 'expense' ? 'expense' : 'income'} categories yet',
-              style: TextStyle(color: Colors.grey[600], fontSize: 16),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'Tap + to add one',
-              style: TextStyle(color: Colors.grey[500], fontSize: 13),
-            ),
-          ],
+        child: EmptyState(
+          icon: type == 'expense' ? Icons.arrow_upward : Icons.arrow_downward,
+          title: 'No ${type == 'expense' ? 'expense' : 'income'} categories yet',
+          subtitle: 'Tap + to add one',
         ),
       );
     }
@@ -166,7 +147,7 @@ class _CategoriesScreenState extends State<CategoriesScreen>
             title: Text(cat.name),
             subtitle: Text(
               cat.budgetLimit != null
-                  ? 'Budget: ${widget.currency}${cat.budgetLimit!.toStringAsFixed(0)}'
+                  ? 'Budget: ${formatMoney(cat.budgetLimit!, widget.currency, decimals: 0)}'
                   : 'No budget set',
             ),
             trailing: Row(
@@ -188,7 +169,10 @@ class _CategoriesScreenState extends State<CategoriesScreen>
                   },
                 ),
                 IconButton(
-                  icon: const Icon(Icons.delete, color: Colors.red),
+                  icon: Icon(
+                    Icons.delete,
+                    color: Theme.of(context).colorScheme.error,
+                  ),
                   onPressed: () => _delete(cat),
                 ),
               ],
@@ -212,7 +196,10 @@ class _CategoriesScreenState extends State<CategoriesScreen>
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Delete', style: TextStyle(color: Colors.red)),
+            child: Text(
+              'Delete',
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
           ),
         ],
       ),
@@ -262,10 +249,20 @@ class _AddCategoryScreenState extends State<AddCategoryScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Add Category'), elevation: 0),
+      appBar: AppBar(
+        title: const Text('Add Category'),
+        elevation: 0,
+        flexibleSpace: Container(
+          decoration: BoxDecoration(
+            gradient: HeaderColors.gradientOf(context),
+          ),
+        ),
+      ),
       body: Form(
         key: _formKey,
         child: ListView(
+          // Keeps every field built, so validate() checks scrolled-off ones.
+          cacheExtent: 10000,
           padding: const EdgeInsets.all(16),
           children: [
             SegmentedButton<String>(
@@ -401,7 +398,7 @@ class _EditCategoryScreenState extends State<EditCategoryScreen> {
     super.initState();
     _nameCtrl = TextEditingController(text: widget.category.name);
     _budgetCtrl = TextEditingController(
-      text: widget.category.budgetLimit?.toString() ?? '',
+      text: editableNumber(widget.category.budgetLimit),
     );
     _selectedIconCode = widget.category.iconCode ?? Icons.category.codePoint;
     _selectedColorValue = widget.category.colorValue ?? 0xFF2196F3;
@@ -412,10 +409,20 @@ class _EditCategoryScreenState extends State<EditCategoryScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Edit Category'), elevation: 0),
+      appBar: AppBar(
+        title: const Text('Edit Category'),
+        elevation: 0,
+        flexibleSpace: Container(
+          decoration: BoxDecoration(
+            gradient: HeaderColors.gradientOf(context),
+          ),
+        ),
+      ),
       body: Form(
         key: _formKey,
         child: ListView(
+          // Keeps every field built, so validate() checks scrolled-off ones.
+          cacheExtent: 10000,
           padding: const EdgeInsets.all(16),
           children: [
             SegmentedButton<String>(
@@ -766,13 +773,13 @@ const _kIconSections = <_IconSection>[
 
 // Expanded color palette — 20 colors covering warm, cool, neutral tones
 const _kColorOptions = <Color>[
-  Color(0xFFEF4444), // Red
+  Color(0xFFE11D48), // Red
   Color(0xFFF97316), // Orange
   Color(0xFFF59E0B), // Amber
   Color(0xFFEAB308), // Yellow
   Color(0xFF84CC16), // Lime
   Color(0xFF22C55E), // Green
-  Color(0xFF10B981), // Emerald
+  Color(0xFF16A34A), // Emerald
   Color(0xFF14B8A6), // Teal
   Color(0xFF06B6D4), // Cyan
   Color(0xFF3B82F6), // Blue

@@ -2,7 +2,7 @@ class Transaction {
   String id;
   String description;
   double amount;
-  String category;
+  String category; // Primary category (kept for backward compatibility)
   String type;
   DateTime date;
   DateTime createdAt;
@@ -14,6 +14,16 @@ class Transaction {
   String? toAccountId; // For transfers
   String? profileId; // User who created this transaction
   String? groupId; // Group this transaction belongs to
+  List<String> additionalCategories; // Stored name of [tags]
+
+  /// Free-form labels under [category], without blanks or repeats.
+  List<String> get tags => {
+    for (final tag in additionalCategories)
+      if (tag.isNotEmpty && tag != category) tag,
+  }.toList();
+
+  /// The category followed by the tags, for showing on screen.
+  List<String> get labels => [if (category.isNotEmpty) category, ...tags];
 
   static String normalizeType(String? type) {
     switch (type?.trim().toLowerCase()) {
@@ -45,7 +55,9 @@ class Transaction {
     this.toAccountId,
     this.profileId,
     this.groupId,
+    List<String>? additionalCategories,
   }) : type = normalizeType(type),
+       additionalCategories = additionalCategories ?? [],
        createdAt = createdAt ?? DateTime.now(),
        updatedAt = updatedAt ?? DateTime.now();
 
@@ -69,6 +81,7 @@ class Transaction {
     'toAccountId': toAccountId,
     'profileId': profileId,
     'groupId': groupId,
+    if (additionalCategories.isNotEmpty) 'additionalCategories': additionalCategories,
   };
 
   factory Transaction.fromJson(Map<String, dynamic> json) {
@@ -118,6 +131,10 @@ class Transaction {
       groupId: json['groupId'],
       paymentMethodId: json['paymentMethodId'],
       toAccountId: json['toAccountId'],
+      additionalCategories: (json['additionalCategories'] as List?)
+          ?.map((e) => e.toString())
+          .where((e) => e.isNotEmpty)
+          .toList(),
     );
   }
 
@@ -134,6 +151,7 @@ class Transaction {
     String? upiId,
     String? profileId,
     String? groupId,
+    List<String>? additionalCategories,
   }) {
     return Transaction(
       id: id ?? this.id,
@@ -151,6 +169,7 @@ class Transaction {
       toAccountId: toAccountId,
       profileId: profileId ?? this.profileId,
       groupId: groupId ?? this.groupId,
+      additionalCategories: additionalCategories ?? this.additionalCategories,
     );
   }
 }

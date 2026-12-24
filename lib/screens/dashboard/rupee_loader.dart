@@ -1,5 +1,6 @@
 import 'dart:math';
 import 'package:flutter/material.dart';
+import '../../theme/app_colors.dart';
 
 class RupeeLoader extends StatefulWidget {
   const RupeeLoader({super.key});
@@ -34,14 +35,7 @@ class _RupeeLoaderState extends State<RupeeLoader>
         width: double.infinity,
         height: double.infinity,
         decoration: BoxDecoration(
-          gradient: LinearGradient(
-            colors: [
-              Theme.of(context).colorScheme.primary,
-              Theme.of(context).colorScheme.secondary,
-            ],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-          ),
+          gradient: HeaderColors.gradientOf(context),
         ),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,

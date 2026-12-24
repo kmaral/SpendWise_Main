@@ -130,6 +130,8 @@ class Account {
     if (debitCardNumber != null) 'debitCardNumber': debitCardNumber,
     if (debitCardExpiry != null) 'debitCardExpiry': debitCardExpiry,
     if (linkedCardId != null) 'linkedCardId': linkedCardId,
+    if (profileId != null) 'profileId': profileId,
+    if (groupId != null) 'groupId': groupId,
   };
 
   factory Account.fromJson(Map<String, dynamic> json) {
@@ -167,6 +169,8 @@ class Account {
       debitCardNumber: json['debitCardNumber'],
       debitCardExpiry: json['debitCardExpiry'],
       linkedCardId: json['linkedCardId'],
+      profileId: json['profileId'],
+      groupId: json['groupId'],
     );
   }
 
@@ -208,6 +212,8 @@ class Account {
       debitCardNumber: debitCardNumber ?? this.debitCardNumber,
       debitCardExpiry: debitCardExpiry ?? this.debitCardExpiry,
       linkedCardId: linkedCardId ?? this.linkedCardId,
+      profileId: profileId,
+      groupId: groupId,
     );
   }
 }

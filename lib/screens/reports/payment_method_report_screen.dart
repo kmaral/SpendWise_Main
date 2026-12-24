@@ -2,6 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../../data/data_manager.dart';
 import '../../models/models.dart';
+import '../../widgets/app_bottom_sheet.dart';
+import '../../widgets/gradient_hero_card.dart';
+import '../../widgets/period_navigator.dart';
+import '../../theme/app_colors.dart';
+import '../../utils/money_format.dart';
 
 class PaymentMethodReportScreen extends StatefulWidget {
   final String currency;
@@ -13,8 +18,8 @@ class PaymentMethodReportScreen extends StatefulWidget {
       _PaymentMethodReportScreenState();
 }
 
-class _PaymentMethodReportScreenState extends State<PaymentMethodReportScreen> {
-  DateTime _selectedMonth = DateTime.now();
+class _PaymentMethodReportScreenState extends State<PaymentMethodReportScreen>
+    with PeriodPage {
   List<Transaction> _transactions = [];
   List<PaymentMethod> _paymentMethods = [];
   bool _isLoading = true;
@@ -40,9 +45,7 @@ class _PaymentMethodReportScreenState extends State<PaymentMethodReportScreen> {
 
   Map<String, dynamic> _getPaymentMethodStats() {
     final filtered = _transactions.where((t) {
-      return t.date.year == _selectedMonth.year &&
-          t.date.month == _selectedMonth.month &&
-          t.type != 'transfer';
+      return period.contains(t.date) && t.type != 'transfer';
     }).toList();
 
     // Group by payment method type
@@ -137,94 +140,46 @@ class _PaymentMethodReportScreenState extends State<PaymentMethodReportScreen> {
     );
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Payment Method Report'), elevation: 0),
+      appBar: AppBar(
+        title: const Text('Payment Method Report'),
+        flexibleSpace: Container(
+          decoration: BoxDecoration(
+            gradient: HeaderColors.gradientOf(context),
+          ),
+        ),
+      ),
       body: Column(
         children: [
-          // Month Selector
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-            child: InkWell(
-              onTap: () async {
-                final date =
-                    await _showMonthYearPicker(context, _selectedMonth);
-                if (date != null) setState(() => _selectedMonth = date);
-              },
-              borderRadius: BorderRadius.circular(14),
-              child: Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                decoration: BoxDecoration(
-                  color: Theme.of(context).colorScheme.primaryContainer,
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.calendar_month,
-                        size: 16,
-                        color: Theme.of(context).colorScheme.primary),
-                    const SizedBox(width: 8),
-                    Text(
-                      DateFormat('MMMM yyyy').format(_selectedMonth),
-                      style: TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 14,
-                        color: Theme.of(context).colorScheme.primary,
-                      ),
-                    ),
-                    const SizedBox(width: 4),
-                    Icon(Icons.arrow_drop_down,
-                        color: Theme.of(context).colorScheme.primary),
-                  ],
-                ),
-              ),
-            ),
-          ),
+          PeriodNavigator(selected: period, onChanged: setPeriod),
+          const SizedBox(height: 8),
 
           // Summary Card
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Card(
-              elevation: 2,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(20),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(16),
-                  gradient: const LinearGradient(
-                    colors: [Color(0xFF6366F1), Color(0xFF8B5CF6)],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                  ),
+            child: GradientHeroCard(
+              label: 'TOTAL TRANSACTIONS',
+              icon: Icons.receipt_long_outlined,
+              amount: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  formatMoney(grandTotal, widget.currency),
                 ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'Total Transactions',
-                      style: TextStyle(color: Colors.white70, fontSize: 14),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      '${widget.currency}${grandTotal.toStringAsFixed(2)}',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 32,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      '$grandCount transactions',
-                      style: const TextStyle(
-                        color: Colors.white70,
-                        fontSize: 14,
-                      ),
-                    ),
-                  ],
+              ),
+              trailing: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.18),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  '$grandCount txns',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ),
             ),
@@ -260,7 +215,7 @@ class _PaymentMethodReportScreenState extends State<PaymentMethodReportScreen> {
                 _buildPaymentMethodCard(
                   'UPI',
                   Icons.phone_android,
-                  const Color(0xFF10B981),
+                  const Color(0xFF16A34A),
                   totalByType['upi'] ?? 0,
                   countByType['upi'] ?? 0,
                   grandTotal,
@@ -317,14 +272,14 @@ class _PaymentMethodReportScreenState extends State<PaymentMethodReportScreen> {
       elevation: 0,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: color.withOpacity(0.3), width: 1),
+        side: BorderSide(color: color.withValues(alpha: 0.3), width: 1),
       ),
       child: InkWell(
         borderRadius: BorderRadius.circular(16),
         onTap: hasUpiBreakdown
             ? () {
                 _showUpiBreakdownDialog(
-                  upiBreakdown!,
+                  upiBreakdown,
                   upiCount!,
                   upiNameByMethod!,
                   upiTransactionsByMethod!,
@@ -332,7 +287,7 @@ class _PaymentMethodReportScreenState extends State<PaymentMethodReportScreen> {
               }
             : hasTransactions
             ? () {
-                _showTransactionsDialog(title, transactions!);
+                _showTransactionsDialog(title, transactions);
               }
             : null,
         child: Padding(
@@ -344,7 +299,7 @@ class _PaymentMethodReportScreenState extends State<PaymentMethodReportScreen> {
                   Container(
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
-                      color: color.withOpacity(0.1),
+                      color: color.withValues(alpha: 0.1),
                       borderRadius: BorderRadius.circular(12),
                     ),
                     child: Icon(icon, color: color, size: 24),
@@ -356,11 +311,13 @@ class _PaymentMethodReportScreenState extends State<PaymentMethodReportScreen> {
                       children: [
                         Row(
                           children: [
-                            Text(
-                              title,
-                              style: const TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.bold,
+                            Flexible(
+                              child: Text(
+                                title,
+                                style: const TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.bold,
+                                ),
                               ),
                             ),
                             if (hasUpiBreakdown || hasTransactions) ...[
@@ -375,7 +332,7 @@ class _PaymentMethodReportScreenState extends State<PaymentMethodReportScreen> {
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          '$count transactions',
+                          '$count transaction${count == 1 ? '' : 's'}',
                           style: TextStyle(
                             fontSize: 12,
                             color: Colors.grey[600],
@@ -388,7 +345,7 @@ class _PaymentMethodReportScreenState extends State<PaymentMethodReportScreen> {
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
                       Text(
-                        '${widget.currency}${amount.toStringAsFixed(2)}',
+                        formatMoney(amount, widget.currency),
                         style: TextStyle(
                           fontSize: 18,
                           fontWeight: FontWeight.bold,
@@ -415,41 +372,31 @@ class _PaymentMethodReportScreenState extends State<PaymentMethodReportScreen> {
   }
 
   void _showTransactionsDialog(String title, List<Transaction> transactions) {
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text('$title Transactions'),
-        content: SizedBox(
-          width: double.maxFinite,
-          child: ListView.separated(
-            shrinkWrap: true,
-            itemCount: transactions.length,
-            separatorBuilder: (_, __) => const Divider(height: 1),
-            itemBuilder: (context, index) {
-              final transaction = transactions[index];
-              return ListTile(
-                contentPadding: const EdgeInsets.symmetric(
-                  vertical: 8,
-                  horizontal: 0,
-                ),
-                title: Text(transaction.description),
-                subtitle: Text(
-                  '${DateFormat('d MMM yyyy').format(transaction.date)} • ${transaction.category}',
-                ),
-                trailing: Text(
-                  '${widget.currency}${transaction.amount.toStringAsFixed(2)}',
-                  style: const TextStyle(fontWeight: FontWeight.bold),
-                ),
-              );
-            },
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Close'),
-          ),
-        ],
+    showAppBottomSheet<void>(
+      context,
+      title: '$title Transactions',
+      subtitle: '${transactions.length} transaction${transactions.length == 1 ? '' : 's'}',
+      builder: (_) => ListView.separated(
+        shrinkWrap: true,
+        itemCount: transactions.length,
+        separatorBuilder: (_, __) => const Divider(height: 1),
+        itemBuilder: (context, index) {
+          final transaction = transactions[index];
+          return ListTile(
+            contentPadding: const EdgeInsets.symmetric(
+              vertical: 8,
+              horizontal: 0,
+            ),
+            title: Text(transaction.description),
+            subtitle: Text(
+              '${DateFormat('d MMM yyyy').format(transaction.date)} • ${transaction.labels.join(' · ')}',
+            ),
+            trailing: Text(
+              formatMoney(transaction.amount, widget.currency),
+              style: const TextStyle(fontWeight: FontWeight.bold),
+            ),
+          );
+        },
       ),
     );
   }
@@ -460,72 +407,49 @@ class _PaymentMethodReportScreenState extends State<PaymentMethodReportScreen> {
     Map<String, String> upiNameByMethod,
     Map<String, List<Transaction>> upiTransactionsByMethod,
   ) {
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('UPI Breakdown'),
-        content: SizedBox(
-          width: double.maxFinite,
-          child: upiBreakdown.isEmpty
-              ? const Text('No UPI transactions this month')
-              : ListView.builder(
-                  shrinkWrap: true,
-                  itemCount: upiBreakdown.length,
-                  itemBuilder: (context, index) {
-                    final methodKey = upiBreakdown.keys.elementAt(index);
-                    final amount = upiBreakdown[methodKey]!;
-                    final count = upiCount[methodKey] ?? 0;
-                    final methodName = upiNameByMethod[methodKey] ?? 'UPI';
+    showAppBottomSheet<void>(
+      context,
+      title: 'UPI Breakdown',
+      builder: (_) => upiBreakdown.isEmpty
+          ? Padding(
+              padding: EdgeInsets.symmetric(vertical: 24),
+              child: Text('No UPI transactions ${period.inWords}'),
+            )
+          : ListView.builder(
+              shrinkWrap: true,
+              itemCount: upiBreakdown.length,
+              itemBuilder: (context, index) {
+                final methodKey = upiBreakdown.keys.elementAt(index);
+                final amount = upiBreakdown[methodKey]!;
+                final count = upiCount[methodKey] ?? 0;
+                final methodName = upiNameByMethod[methodKey] ?? 'UPI';
 
-                    return ListTile(
-                      leading: const CircleAvatar(
-                        backgroundColor: Color(0xFF10B981),
-                        child: Icon(Icons.account_circle, color: Colors.white),
-                      ),
-                      title: Text(
-                        methodName,
-                        style: const TextStyle(fontWeight: FontWeight.w500),
-                      ),
-                      subtitle: Text('$count transactions'),
-                      trailing: Text(
-                        '${widget.currency}${amount.toStringAsFixed(2)}',
-                        style: const TextStyle(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 16,
-                        ),
-                      ),
-                      onTap: () {
-                        final transactions =
-                            upiTransactionsByMethod[methodKey] ?? [];
-                        Navigator.pop(context);
-                        _showTransactionsDialog(methodName, transactions);
-                      },
-                    );
+                return ListTile(
+                  leading: CircleAvatar(
+                    backgroundColor: Theme.of(context).colorScheme.secondary,
+                    child: const Icon(Icons.account_circle, color: Colors.white),
+                  ),
+                  title: Text(
+                    methodName,
+                    style: const TextStyle(fontWeight: FontWeight.w500),
+                  ),
+                  subtitle: Text('$count transaction${count == 1 ? '' : 's'}'),
+                  trailing: Text(
+                    formatMoney(amount, widget.currency),
+                    style: const TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 16,
+                    ),
+                  ),
+                  onTap: () {
+                    final transactions =
+                        upiTransactionsByMethod[methodKey] ?? [];
+                    Navigator.pop(context);
+                    _showTransactionsDialog(methodName, transactions);
                   },
-                ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Close'),
-          ),
-        ],
-      ),
+                );
+              },
+            ),
     );
-  }
-
-  Future<DateTime?> _showMonthYearPicker(
-    BuildContext context,
-    DateTime initialDate,
-  ) async {
-    final date = await showDatePicker(
-      context: context,
-      initialDate: initialDate,
-      firstDate: DateTime(2000),
-      lastDate: DateTime(DateTime.now().year + 10),
-      initialDatePickerMode: DatePickerMode.year,
-    );
-    if (date == null) return null;
-    return DateTime(date.year, date.month, 1);
   }
 }

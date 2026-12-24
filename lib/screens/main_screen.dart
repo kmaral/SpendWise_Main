@@ -12,13 +12,49 @@ import 'dashboard/dashboard_skeleton.dart';
 import 'loans/loans_screens.dart';
 import 'payment_methods/payment_methods_screens.dart';
 import 'reports/reports_screen.dart';
+import 'transactions/bulk_update_screen.dart';
 import 'transactions/transactions_screens.dart';
 import 'upi/upi_reports_screen.dart';
 import 'dashboard/net_worth_screen.dart';
+import 'online/online_orders_screen.dart';
 import 'investments/investments_screen.dart';
 import 'reports/payment_method_report_screen.dart';
 import 'settings/notification_settings_screen.dart';
 import 'settings/settings_screen.dart';
+import 'sms/message_import_screen.dart';
+import '../services/auth_service.dart';
+import '../utils/permission_utils.dart';
+import '../widgets/app_bottom_sheet.dart';
+import '../widgets/floating_nav_bar.dart';
+import '../widgets/section_header.dart';
+import '../theme/app_colors.dart';
+import '../theme/app_customization.dart';
+
+class _OfflineBanner extends StatelessWidget {
+  const _OfflineBanner();
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Container(
+      width: double.infinity,
+      color: cs.surfaceContainerHighest,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      child: Row(
+        children: [
+          Icon(Icons.cloud_off, size: 16, color: AppColors.warning(context)),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              "You're offline. Changes will sync when you reconnect.",
+              style: TextStyle(fontSize: 12, color: cs.onSurface),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
 
 class MainScreen extends StatefulWidget {
   final String currency;
@@ -35,7 +71,8 @@ class MainScreen extends StatefulWidget {
 }
 
 class _MainScreenState extends State<MainScreen> {
-  int _selectedIndex = 0;
+  // AppStartPage lists the tabs in the same order as the bottom bar.
+  int _selectedIndex = AppCustomization.current.value.startPage.index;
   bool _isFirstLoad = true;
   List<Transaction> _transactions = [];
   List<Category> _categories = [];
@@ -207,6 +244,7 @@ class _MainScreenState extends State<MainScreen> {
               paymentMethods: _paymentMethods,
               investments: _investments,
               currency: widget.currency,
+              onChanged: _loadData,
             ),
       TransactionsListScreen(
         transactions: _transactions,
@@ -224,6 +262,7 @@ class _MainScreenState extends State<MainScreen> {
         transactions: _transactions,
         categories: _categories,
         currency: widget.currency,
+        onChanged: _loadData,
       ),
     ];
 
@@ -234,10 +273,10 @@ class _MainScreenState extends State<MainScreen> {
             const Text(
               'SpendWise',
               style: TextStyle(
-                fontWeight: FontWeight.bold,
-                letterSpacing: 0.5,
+                fontWeight: FontWeight.w900,
+                letterSpacing: -0.3,
                 color: Colors.white,
-                fontSize: 20,
+                fontSize: 21,
               ),
             ),
             const SizedBox(width: 8),
@@ -245,56 +284,51 @@ class _MainScreenState extends State<MainScreen> {
         ),
         flexibleSpace: Container(
           decoration: BoxDecoration(
-            gradient: LinearGradient(
-              colors: [
-                Theme.of(context).colorScheme.primary,
-                Theme.of(context).colorScheme.secondary,
-              ],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-            ),
+            gradient: HeaderColors.gradientOf(context),
           ),
         ),
         elevation: 0,
       ),
-      drawer: _buildDrawer(context),
-      body: screens[_selectedIndex],
-      bottomNavigationBar: Container(
-        decoration: BoxDecoration(
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.1),
-              blurRadius: 8,
-              offset: const Offset(0, -2),
-            ),
-          ],
-        ),
-        child: NavigationBar(
-          selectedIndex: _selectedIndex,
-          onDestinationSelected: (i) => setState(() => _selectedIndex = i),
-          destinations: const [
-            NavigationDestination(
-              icon: Icon(Icons.dashboard_outlined),
-              selectedIcon: Icon(Icons.dashboard),
-              label: 'Dashboard',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.receipt_long_outlined),
-              selectedIcon: Icon(Icons.receipt_long),
-              label: 'Transactions',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.account_balance_wallet_outlined),
-              selectedIcon: Icon(Icons.account_balance_wallet),
-              label: 'Accounts',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.bar_chart_outlined),
-              selectedIcon: Icon(Icons.bar_chart),
-              label: 'Reports',
-            ),
-          ],
-        ),
+      body: Column(
+        children: [
+          if (!_isConnected && DataManager.usesFirebase) const _OfflineBanner(),
+          Expanded(child: screens[_selectedIndex]),
+        ],
+      ),
+      bottomNavigationBar: FloatingPillNavBar(
+        selectedIndex: _selectedIndex,
+        // "More" is the last item and opens a sheet rather than a tab, so the
+        // current tab stays selected behind it.
+        onDestinationSelected: (i) => i < screens.length
+            ? setState(() => _selectedIndex = i)
+            : _openMoreSheet(context),
+        destinations: const [
+          FloatingNavDestination(
+            icon: Icons.dashboard_outlined,
+            selectedIcon: Icons.dashboard,
+            label: 'Dashboard',
+          ),
+          FloatingNavDestination(
+            icon: Icons.receipt_long_outlined,
+            selectedIcon: Icons.receipt_long,
+            label: 'Transactions',
+          ),
+          FloatingNavDestination(
+            icon: Icons.account_balance_wallet_outlined,
+            selectedIcon: Icons.account_balance_wallet,
+            label: 'Accounts',
+          ),
+          FloatingNavDestination(
+            icon: Icons.bar_chart_outlined,
+            selectedIcon: Icons.bar_chart,
+            label: 'Reports',
+          ),
+          FloatingNavDestination(
+            icon: Icons.more_horiz_rounded,
+            selectedIcon: Icons.more_horiz_rounded,
+            label: 'More',
+          ),
+        ],
       ),
       floatingActionButton: _selectedIndex == 1
           ? FloatingActionButton.extended(
@@ -336,304 +370,364 @@ class _MainScreenState extends State<MainScreen> {
     );
   }
 
-  Widget _buildDrawer(BuildContext context) {
-    return Drawer(
-      child: ListView(
-        padding: EdgeInsets.zero,
-        children: [
-          DrawerHeader(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: [
-                  Theme.of(context).colorScheme.primary,
-                  Theme.of(context).colorScheme.secondary,
-                ],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
+  Future<void> _openBulkUpdate() async {
+    if (AuthService.currentGroupId != null &&
+        !await checkPermissionWithFeedback(context, 'editTransactions')) {
+      return;
+    }
+    if (!mounted) return;
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => BulkUpdateScreen(currency: widget.currency),
+      ),
+    );
+    _loadData();
+  }
+
+  Future<void> _openMessageImport() async {
+    // Group admins can switch SMS import off for members.
+    if (AuthService.currentGroupId != null &&
+        !await checkPermissionWithFeedback(context, 'importSMS')) {
+      return;
+    }
+    if (!mounted) return;
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => MessageImportScreen(currency: widget.currency),
+      ),
+    );
+    _loadData();
+  }
+
+  // Opens the "More" destinations sheet. Kept as a bottom sheet rather than
+  // a side Drawer — a hamburger-drawer full of ListTiles is the most
+  // stock-Material artifact in the app; a grid of shortcut tiles behind a
+  // labelled "More" item in the bottom bar (Cash App/Revolut both do this) reads far more bespoke for
+  // the same ~10 destinations. Navigation contract is unchanged: same
+  // `Navigator.push`/`MaterialPageRoute` calls, same post-push callbacks —
+  // only the chrome that opens them changed.
+  void _openMoreSheet(BuildContext context) {
+    showAppBottomSheet<void>(
+      context,
+      title: 'More',
+      maxHeightFraction: 0.75,
+      builder: (_) => SingleChildScrollView(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const SectionHeader(
+              title: 'Overview',
+              padding: EdgeInsets.only(bottom: 8),
             ),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.end,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(16),
-                  child: const Image(
-                    image: AssetImage('assets/icon/spendwise_rupee_spin.gif'),
-                    width: 56,
-                    height: 56,
-                  ),
+            _MoreMenuGrid(
+              tiles: [
+                _MoreMenuItem(
+                  icon: Icons.account_balance,
+                  label: 'Assets &\nLiabilities',
+                  onTap: () {
+                    Navigator.pop(context);
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => NetWorthScreen(
+                          accounts: _accounts,
+                          investments: _investments,
+                          loans: _loans,
+                          creditCards: _creditCards,
+                          currency: widget.currency,
+                        ),
+                      ),
+                    );
+                  },
                 ),
-                const SizedBox(height: 8),
-                const Text(
-                  'SpendWise',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 22,
-                    fontWeight: FontWeight.bold,
-                    letterSpacing: 0.5,
-                  ),
+                _MoreMenuItem(
+                  icon: Icons.show_chart,
+                  label: 'Investments',
+                  onTap: () async {
+                    Navigator.pop(context);
+                    await Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (context) => InvestmentsScreen(
+                          currency: widget.currency,
+                          onChanged: _loadData,
+                        ),
+                      ),
+                    );
+                    _loadData();
+                  },
                 ),
-                const SizedBox(height: 2),
-                Text(
-                  'Smart Finance Tracker',
-                  style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.75),
-                    fontSize: 12,
-                    fontWeight: FontWeight.w400,
-                  ),
+                _MoreMenuItem(
+                  icon: Icons.credit_card,
+                  label: 'Credit Cards',
+                  onTap: () async {
+                    Navigator.pop(context);
+                    await Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (context) => CreditCardsScreen(
+                          cards: _creditCards,
+                          currency: widget.currency,
+                          onChanged: _loadData,
+                        ),
+                      ),
+                    );
+                  },
+                ),
+                _MoreMenuItem(
+                  icon: Icons.account_balance_outlined,
+                  label: 'Loans',
+                  onTap: () async {
+                    Navigator.pop(context);
+                    await Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (context) => LoansScreen(
+                          loans: _loans,
+                          currency: widget.currency,
+                          onChanged: _loadData,
+                        ),
+                      ),
+                    );
+                  },
+                ),
+                _MoreMenuItem(
+                  icon: Icons.shopping_bag_outlined,
+                  label: 'Online\nOrders',
+                  onTap: () async {
+                    Navigator.pop(context);
+                    await Navigator.push(
+                      context,
+                      MaterialPageRoute<void>(
+                        builder: (_) =>
+                            OnlineOrdersScreen(currency: widget.currency),
+                      ),
+                    );
+                    _loadData();
+                  },
                 ),
               ],
             ),
-          ),
-          ListTile(
-            leading: Icon(
-              Icons.account_balance,
-              color: Theme.of(context).colorScheme.primary,
+            const SizedBox(height: 20),
+            const SectionHeader(
+              title: 'Manage',
+              padding: EdgeInsets.only(bottom: 8),
             ),
-            title: const Text('Assets & Liabilities'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () {
-              Navigator.pop(context);
-              Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (_) => NetWorthScreen(
-                    accounts: _accounts,
-                    investments: _investments,
-                    loans: _loans,
-                    creditCards: _creditCards,
-                    currency: widget.currency,
-                  ),
+            _MoreMenuGrid(
+              tiles: [
+                _MoreMenuItem(
+                  icon: Icons.mark_email_unread_outlined,
+                  label: 'Import SMS\n& Email',
+                  onTap: () {
+                    Navigator.pop(context);
+                    _openMessageImport();
+                  },
                 ),
-              );
-            },
-          ),
-          ListTile(
-            leading: Icon(
-              Icons.show_chart,
-              color: Theme.of(context).colorScheme.primary,
+                _MoreMenuItem(
+                  icon: Icons.edit_note,
+                  label: 'Bulk\nUpdate',
+                  onTap: () {
+                    Navigator.pop(context);
+                    _openBulkUpdate();
+                  },
+                ),
+                _MoreMenuItem(
+                  icon: Icons.payment,
+                  label: 'Payment\nMethods',
+                  onTap: () async {
+                    Navigator.pop(context);
+                    await Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (context) => PaymentMethodsScreen(
+                          accounts: _accounts,
+                          creditCards: _creditCards,
+                          onChanged: _loadData,
+                        ),
+                      ),
+                    );
+                  },
+                ),
+                _MoreMenuItem(
+                  icon: Icons.category,
+                  label: 'Categories',
+                  onTap: () async {
+                    Navigator.pop(context);
+                    await Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (context) =>
+                            CategoriesScreen(currency: widget.currency),
+                      ),
+                    );
+                    _loadData();
+                  },
+                ),
+                _MoreMenuItem(
+                  icon: Icons.qr_code,
+                  label: 'UPI Reports',
+                  onTap: () async {
+                    Navigator.pop(context);
+                    await Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (context) => UpiReportsScreen(
+                          transactions: _transactions,
+                          currency: widget.currency,
+                        ),
+                      ),
+                    );
+                  },
+                ),
+                _MoreMenuItem(
+                  icon: Icons.assessment,
+                  label: 'Payment\nMethod Report',
+                  onTap: () async {
+                    Navigator.pop(context);
+                    await Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (context) =>
+                            PaymentMethodReportScreen(currency: widget.currency),
+                      ),
+                    );
+                  },
+                ),
+              ],
             ),
-            title: const Text('Investments'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () async {
-              Navigator.pop(context);
-              await Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (context) => InvestmentsScreen(
-                    currency: widget.currency,
-                    onChanged: _loadData,
-                  ),
-                ),
-              );
-              _loadData();
-            },
-          ),
-          ListTile(
-            leading: Icon(
-              Icons.credit_card,
-              color: Theme.of(context).colorScheme.primary,
+            const SizedBox(height: 20),
+            const SectionHeader(
+              title: 'Preferences',
+              padding: EdgeInsets.only(bottom: 8),
             ),
-            title: const Text('Credit Cards'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () async {
-              Navigator.pop(context);
-              await Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (context) => CreditCardsScreen(
-                    cards: _creditCards,
-                    currency: widget.currency,
-                    onChanged: _loadData,
-                  ),
+            _MoreMenuGrid(
+              tiles: [
+                _MoreMenuItem(
+                  icon: Icons.notifications_outlined,
+                  label: 'Notifications',
+                  onTap: () {
+                    Navigator.pop(context);
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => NotificationSettingsScreen(
+                          loans: _loans,
+                          creditCards: _creditCards,
+                          currency: widget.currency,
+                        ),
+                      ),
+                    );
+                  },
                 ),
-              );
-            },
-          ),
-          ListTile(
-            leading: Icon(
-              Icons.account_balance,
-              color: Theme.of(context).colorScheme.primary,
+                _MoreMenuItem(
+                  icon: Icons.settings,
+                  label: 'Settings',
+                  onTap: () async {
+                    Navigator.pop(context);
+                    await Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (context) => SettingsScreen(
+                          currency: widget.currency,
+                          onSettingsChanged: widget.onSettingsChanged,
+                        ),
+                      ),
+                    );
+                    widget.onSettingsChanged();
+                    _loadData();
+                  },
+                ),
+              ],
             ),
-            title: const Text('Loans'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () async {
-              Navigator.pop(context);
-              await Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (context) => LoansScreen(
-                    loans: _loans,
-                    currency: widget.currency,
-                    onChanged: _loadData,
-                  ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MoreMenuItem {
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  const _MoreMenuItem({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+}
+
+/// A 4-across grid of icon-in-tinted-circle shortcut tiles — the app-launcher
+/// idiom that replaces the drawer's stacked `ListTile`s.
+class _MoreMenuGrid extends StatelessWidget {
+  final List<_MoreMenuItem> tiles;
+
+  const _MoreMenuGrid({required this.tiles});
+
+  @override
+  Widget build(BuildContext context) {
+    return GridView.count(
+      crossAxisCount: 4,
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      mainAxisSpacing: 4,
+      crossAxisSpacing: 4,
+      childAspectRatio: 0.8,
+      children: tiles.map((t) => _MoreMenuTile(item: t)).toList(),
+    );
+  }
+}
+
+class _MoreMenuTile extends StatelessWidget {
+  final _MoreMenuItem item;
+
+  const _MoreMenuTile({required this.item});
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return InkWell(
+      borderRadius: BorderRadius.circular(18),
+      onTap: item.onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 52,
+              height: 52,
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  colors: [
+                    cs.primary.withValues(alpha: 0.14),
+                    cs.secondary.withValues(alpha: 0.14),
+                  ],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
                 ),
-              );
-            },
-          ),
-          const Divider(),
-          ListTile(
-            leading: Icon(
-              Icons.payment,
-              color: Theme.of(context).colorScheme.primary,
+                shape: BoxShape.circle,
+              ),
+              child: Icon(item.icon, size: 22, color: cs.primary),
             ),
-            title: const Text('Payment Methods'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () async {
-              Navigator.pop(context);
-              await Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (context) => PaymentMethodsScreen(
-                    accounts: _accounts,
-                    creditCards: _creditCards,
-                    onChanged: _loadData,
-                  ),
-                ),
-              );
-            },
-          ),
-          ListTile(
-            leading: Icon(
-              Icons.category,
-              color: Theme.of(context).colorScheme.primary,
+            const SizedBox(height: 6),
+            Text(
+              item.label,
+              textAlign: TextAlign.center,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: cs.onSurface.withValues(alpha: 0.8),
+                height: 1.15,
+              ),
             ),
-            title: const Text('Manage Categories'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () async {
-              Navigator.pop(context);
-              await Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (context) =>
-                      CategoriesScreen(currency: widget.currency),
-                ),
-              );
-              _loadData();
-            },
-          ),
-          ListTile(
-            leading: Icon(
-              Icons.qr_code,
-              color: Theme.of(context).colorScheme.primary,
-            ),
-            title: const Text('UPI Reports'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () async {
-              Navigator.pop(context);
-              await Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (context) => UpiReportsScreen(
-                    transactions: _transactions,
-                    currency: widget.currency,
-                  ),
-                ),
-              );
-            },
-          ),
-          ListTile(
-            leading: Icon(
-              Icons.assessment,
-              color: Theme.of(context).colorScheme.primary,
-            ),
-            title: const Text('Payment Method Report'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () async {
-              Navigator.pop(context);
-              await Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (context) =>
-                      PaymentMethodReportScreen(currency: widget.currency),
-                ),
-              );
-            },
-          ),
-          const Divider(),
-          ListTile(
-            leading: Icon(
-              Icons.notifications_outlined,
-              color: Theme.of(context).colorScheme.primary,
-            ),
-            title: const Text('Notification Settings'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () {
-              Navigator.pop(context);
-              Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (_) => NotificationSettingsScreen(
-                    loans: _loans,
-                    creditCards: _creditCards,
-                    currency: widget.currency,
-                  ),
-                ),
-              );
-            },
-          ),
-          ListTile(
-            leading: Icon(
-              Icons.settings,
-              color: Theme.of(context).colorScheme.primary,
-            ),
-            title: const Text('Settings'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () async {
-              Navigator.pop(context);
-              await Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (context) => SettingsScreen(
-                    currency: widget.currency,
-                    onSettingsChanged: widget.onSettingsChanged,
-                  ),
-                ),
-              );
-              widget.onSettingsChanged();
-              _loadData();
-            },
-          ),
-          // ListTile(
-          //   leading: Icon(
-          //     Icons.person,
-          //     color: Theme.of(context).colorScheme.primary,
-          //   ),
-          //   title: const Text('Profile'),
-          //   trailing: const Icon(Icons.chevron_right),
-          //   onTap: () async {
-          //     Navigator.pop(context);
-          //     await Navigator.push(
-          //       context,
-          //       MaterialPageRoute(
-          //         builder: (context) =>
-          //             ProfileScreen(currency: widget.currency),
-          //       ),
-          //     );
-          //   },
-          // ),
-          // ListTile(
-          //   leading: Icon(
-          //     Icons.settings,
-          //     color: Theme.of(context).colorScheme.primary,
-          //   ),
-          //   title: const Text('Settings'),
-          //   trailing: const Icon(Icons.chevron_right),
-          //   onTap: () async {
-          //     Navigator.pop(context);
-          //     await Navigator.push(
-          //       context,
-          //       MaterialPageRoute(
-          //         builder: (context) =>
-          //             SettingsScreen(currency: widget.currency),
-          //       ),
-          //     );
-          //     widget.onSettingsChanged();
-          //     _loadData();
-          //   },
-          // ),
-        ],
+          ],
+        ),
       ),
     );
   }

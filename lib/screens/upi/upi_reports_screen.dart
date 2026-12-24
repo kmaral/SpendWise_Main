@@ -4,6 +4,11 @@ import 'package:intl/intl.dart';
 
 import '../../data/data_manager.dart';
 import '../../models/models.dart';
+import '../../widgets/empty_state.dart';
+import '../../widgets/gradient_hero_card.dart';
+import '../../widgets/period_navigator.dart';
+import '../../theme/app_colors.dart';
+import '../../utils/money_format.dart';
 
 class UpiReportsScreen extends StatefulWidget {
   final List<Transaction> transactions;
@@ -19,8 +24,7 @@ class UpiReportsScreen extends StatefulWidget {
   State<UpiReportsScreen> createState() => _UpiReportsScreenState();
 }
 
-class _UpiReportsScreenState extends State<UpiReportsScreen> {
-  DateTime _selectedMonth = DateTime.now();
+class _UpiReportsScreenState extends State<UpiReportsScreen> with PeriodPage {
   List<PaymentMethod> _paymentMethods = [];
   StreamSubscription<List<PaymentMethod>>? _paymentMethodsSubscription;
 
@@ -59,8 +63,7 @@ class _UpiReportsScreenState extends State<UpiReportsScreen> {
     final monthTransAll = widget.transactions
         .where(
           (t) =>
-              t.date.year == _selectedMonth.year &&
-              t.date.month == _selectedMonth.month &&
+              period.contains(t.date) &&
               t.paymentMethodId != null &&
               upiPaymentMethods.any((m) => m.id == t.paymentMethodId),
         )
@@ -99,67 +102,26 @@ class _UpiReportsScreenState extends State<UpiReportsScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('UPI Reports'),
+        flexibleSpace: Container(
+          decoration: BoxDecoration(
+            gradient: HeaderColors.gradientOf(context),
+          ),
+        ),
         centerTitle: false,
       ),
       body: CustomScrollView(
         slivers: [
-          // ── Month picker ──────────────────────────────────────────────────
+          // ── Period picker ─────────────────────────────────────────────────
           SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-              child: InkWell(
-                onTap: () async {
-                  final date =
-                      await _showMonthYearPicker(context, _selectedMonth);
-                  if (date != null) setState(() => _selectedMonth = date);
-                },
-                borderRadius: BorderRadius.circular(16),
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                  decoration: BoxDecoration(
-                    color: Theme.of(context).colorScheme.primaryContainer,
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.calendar_month,
-                          size: 18,
-                          color: Theme.of(context).colorScheme.primary),
-                      const SizedBox(width: 8),
-                      Text(
-                        DateFormat('MMMM yyyy').format(_selectedMonth),
-                        style: TextStyle(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 15,
-                          color: Theme.of(context).colorScheme.primary,
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      Icon(Icons.arrow_drop_down,
-                          color: Theme.of(context).colorScheme.primary),
-                    ],
-                  ),
-                ),
-              ),
-            ),
+            child: PeriodNavigator(selected: period, onChanged: setPeriod),
           ),
 
           if (paymentMethodData.isEmpty) ...[
             SliverFillRemaining(
               child: Center(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(Icons.qr_code_scanner,
-                        size: 64, color: Colors.grey[400]),
-                    const SizedBox(height: 16),
-                    Text(
-                      'No UPI transactions this month',
-                      style: TextStyle(fontSize: 16, color: Colors.grey[600]),
-                    ),
-                  ],
+                child: EmptyState(
+                  icon: Icons.qr_code_scanner,
+                  title: 'No UPI transactions ${period.inWords}',
                 ),
               ),
             ),
@@ -168,86 +130,46 @@ class _UpiReportsScreenState extends State<UpiReportsScreen> {
             SliverToBoxAdapter(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-                child: Card(
-                  elevation: 0,
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(20)),
-                  child: Container(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        colors: [
-                          const Color(0xFF3B82F6).withValues(alpha: 0.12),
-                          const Color(0xFF8B5CF6).withValues(alpha: 0.12),
-                        ],
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                      ),
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    padding: const EdgeInsets.all(20),
-                    child: Column(
-                      children: [
-                        Row(
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.all(8),
-                              decoration: BoxDecoration(
-                                gradient: const LinearGradient(colors: [
-                                  Color(0xFF3B82F6),
-                                  Color(0xFF8B5CF6)
-                                ]),
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: const Icon(Icons.qr_code_scanner,
-                                  color: Colors.white, size: 20),
-                            ),
-                            const SizedBox(width: 12),
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text('UPI Summary',
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .titleMedium
-                                        ?.copyWith(
-                                            fontWeight: FontWeight.bold)),
-                                Text(
-                                  '$totalCount transactions · ${paymentMethodData.length} apps',
-                                  style: TextStyle(
-                                      fontSize: 12, color: Colors.grey[600]),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 16),
-                        Row(
-                          children: [
-                            Expanded(
-                                child: _buildSumChip(
-                                    'Income',
-                                    totalIncome,
-                                    const Color(0xFF10B981),
-                                    widget.currency)),
-                            const SizedBox(width: 8),
-                            Expanded(
-                                child: _buildSumChip(
-                                    'Expense',
-                                    totalExpense,
-                                    const Color(0xFFEF4444),
-                                    widget.currency)),
-                            const SizedBox(width: 8),
-                            Expanded(
-                                child: _buildSumChip(
-                                    'Net',
-                                    totalIncome - totalExpense,
-                                    const Color(0xFF3B82F6),
-                                    widget.currency)),
-                          ],
-                        ),
-                      ],
+                child: GradientHeroCard(
+                  label: 'UPI SUMMARY',
+                  icon: Icons.qr_code_scanner,
+                  amount: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      formatMoney(totalIncome - totalExpense, widget.currency),
                     ),
                   ),
+                  trailing: Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.18),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      '$totalCount txns · ${paymentMethodData.length} apps',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  footer: [
+                    Expanded(
+                      child: _heroStat(
+                          Icons.arrow_downward_rounded, 'Income', totalIncome),
+                    ),
+                    Container(
+                        width: 1,
+                        height: 30,
+                        color: Colors.white.withValues(alpha: 0.2)),
+                    Expanded(
+                      child: _heroStat(
+                          Icons.arrow_upward_rounded, 'Expense', totalExpense),
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -297,45 +219,40 @@ class _UpiReportsScreenState extends State<UpiReportsScreen> {
     );
   }
 
-  Widget _buildSumChip(
-      String label, double amount, Color color, String currency) {
-    return Container(
-      padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.1),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: color.withValues(alpha: 0.3), width: 1.5),
-      ),
+  Widget _heroStat(IconData icon, String label, double amount) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label,
-              style: TextStyle(
-                  fontSize: 11,
-                  color: color.withValues(alpha: 0.8),
-                  fontWeight: FontWeight.w600)),
+          Row(
+            children: [
+              Icon(icon, size: 12, color: Colors.white.withValues(alpha: 0.8)),
+              const SizedBox(width: 4),
+              Text(label,
+                  style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.white.withValues(alpha: 0.8))),
+            ],
+          ),
           const SizedBox(height: 4),
-          Text(
-            '$currency${amount.toStringAsFixed(0)}',
-            style: TextStyle(
-                fontSize: 15, fontWeight: FontWeight.bold, color: color),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              formatMoney(amount, widget.currency, decimals: 0),
+              style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w800,
+                  color: Colors.white),
+            ),
           ),
         ],
       ),
     );
   }
 
-  Future<DateTime?> _showMonthYearPicker(
-      BuildContext context, DateTime initialDate) async {
-    final date = await showDatePicker(
-      context: context,
-      initialDate: initialDate,
-      firstDate: DateTime(2000),
-      lastDate: DateTime(DateTime.now().year + 10),
-      initialDatePickerMode: DatePickerMode.year,
-    );
-    if (date == null) return null;
-    return DateTime(date.year, date.month, 1);
-  }
 }
 
 // ─── Per-method tappable card ─────────────────────────────────────────────────
@@ -366,8 +283,8 @@ class _UpiMethodCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     const purple = Color(0xFF8B5CF6);
-    const green = Color(0xFF10B981);
-    const red = Color(0xFFEF4444);
+    const green = Color(0xFF16A34A);
+    const red = Color(0xFFE11D48);
     const blue = Color(0xFF3B82F6);
 
     return Card(
@@ -470,10 +387,13 @@ class _UpiMethodCard extends StatelessWidget {
                   color: color.withValues(alpha: 0.8),
                   fontWeight: FontWeight.w600)),
           const SizedBox(height: 2),
-          Text(
-            '$currency${amount.toStringAsFixed(0)}',
-            style: TextStyle(
-                fontSize: 13, fontWeight: FontWeight.bold, color: color),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              formatMoney(amount, currency, decimals: 0),
+              style: TextStyle(
+                  fontSize: 13, fontWeight: FontWeight.bold, color: color),
+            ),
           ),
         ],
       ),
@@ -564,11 +484,11 @@ class _UpiMethodCard extends StatelessWidget {
                   children: [
                     Expanded(
                         child: _sheetStatChip('Income', income,
-                            const Color(0xFF10B981), currency)),
+                            const Color(0xFF16A34A), currency)),
                     const SizedBox(width: 8),
                     Expanded(
                         child: _sheetStatChip('Expense', expense,
-                            const Color(0xFFEF4444), currency)),
+                            const Color(0xFFE11D48), currency)),
                     const SizedBox(width: 8),
                     Expanded(
                         child: _sheetStatChip(
@@ -613,7 +533,7 @@ class _UpiMethodCard extends StatelessWidget {
                   color: color.withValues(alpha: 0.8),
                   fontWeight: FontWeight.w600)),
           const SizedBox(height: 3),
-          Text('$currency${amount.toStringAsFixed(0)}',
+          Text(formatMoney(amount, currency, decimals: 0),
               style: TextStyle(
                   fontSize: 14, fontWeight: FontWeight.bold, color: color)),
         ],
@@ -633,7 +553,7 @@ class _TransactionTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isIncome = t.type == 'income';
-    final color = isIncome ? const Color(0xFF10B981) : const Color(0xFFEF4444);
+    final color = isIncome ? const Color(0xFF16A34A) : const Color(0xFFE11D48);
 
     return Card(
       margin: const EdgeInsets.only(bottom: 8),
@@ -672,8 +592,8 @@ class _TransactionTile extends StatelessWidget {
                     DateFormat('dd MMM yyyy, hh:mm a').format(t.date),
                     style: TextStyle(fontSize: 11, color: Colors.grey[500]),
                   ),
-                  if (t.category.isNotEmpty)
-                    Text(t.category,
+                  if (t.labels.isNotEmpty)
+                    Text(t.labels.join(' · '),
                         style: TextStyle(fontSize: 11, color: Colors.grey[500])),
                   if (t.notes != null && t.notes!.isNotEmpty)
                     Text(
@@ -690,7 +610,7 @@ class _TransactionTile extends StatelessWidget {
             ),
             const SizedBox(width: 8),
             Text(
-              '${isIncome ? '+' : '-'}$currency${t.amount.toStringAsFixed(2)}',
+              '${isIncome ? '+' : '-'}${formatMoney(t.amount, currency)}',
               style: TextStyle(
                   color: color, fontWeight: FontWeight.bold, fontSize: 15),
             ),

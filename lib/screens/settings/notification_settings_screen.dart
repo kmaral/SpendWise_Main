@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../models/models.dart';
 import '../../services/notification_service.dart';
+import '../../theme/app_colors.dart';
 
 // ── Prefs keys ────────────────────────────────────────────────────────────────
 
@@ -214,6 +215,11 @@ class _NotificationSettingsScreenState
     return Scaffold(
       appBar: AppBar(
         title: const Text('Notification Settings'),
+        flexibleSpace: Container(
+          decoration: BoxDecoration(
+            gradient: HeaderColors.gradientOf(context),
+          ),
+        ),
         centerTitle: false,
         actions: [
           TextButton(
@@ -284,7 +290,7 @@ class _NotificationSettingsScreenState
                                 'Android requires "Alarms & Reminders" permission for notifications to fire at the exact time you set. Tap Grant to enable it in system settings.',
                                 style: TextStyle(
                                   fontSize: 12,
-                                  color: Colors.grey[700],
+                                  color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.65),
                                 ),
                               ),
                               const SizedBox(height: 8),
@@ -345,7 +351,7 @@ class _NotificationSettingsScreenState
                           'Configure reminders for each section. Changes take effect after saving.',
                           style: TextStyle(
                             fontSize: 13,
-                            color: Colors.grey[700],
+                            color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.65),
                           ),
                         ),
                       ),
@@ -574,7 +580,7 @@ class _NotifSection extends StatelessWidget {
                         subtitle,
                         style: TextStyle(
                           fontSize: 11,
-                          color: enabled ? Colors.grey[600] : Colors.grey[400],
+                          color: enabled ? Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6) : Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.4),
                         ),
                       ),
                     ],
@@ -680,7 +686,7 @@ class _DayOfMonthTile extends StatelessWidget {
       title: Text(label, style: const TextStyle(fontSize: 14)),
       subtitle: Text(
         'Day $value of every month',
-        style: TextStyle(fontSize: 12, color: Colors.grey[500]),
+        style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.5)),
       ),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
@@ -725,7 +731,7 @@ class _StepperTile extends StatelessWidget {
       title: Text(label, style: const TextStyle(fontSize: 14)),
       subtitle: Text(
         '$value day${value != 1 ? 's' : ''} before',
-        style: TextStyle(fontSize: 12, color: Colors.grey[500]),
+        style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.5)),
       ),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
@@ -804,7 +810,7 @@ class _DaySelector extends StatelessWidget {
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.bold,
-                      color: on ? Colors.white : Colors.grey[600],
+                      color: on ? Colors.white : Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6),
                     ),
                   ),
                 ),

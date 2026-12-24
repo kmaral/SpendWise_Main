@@ -7,6 +7,9 @@ import '../../data/data_manager.dart';
 import '../../models/models.dart';
 import '../../utils/excel_helper.dart';
 import '../auth/security_screens.dart';
+import 'customization_settings.dart';
+import 'message_import_settings_card.dart';
+import '../../theme/app_colors.dart';
 
 class SettingsScreen extends StatefulWidget {
   final String currency;
@@ -389,14 +392,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         elevation: 0,
         flexibleSpace: Container(
           decoration: BoxDecoration(
-            gradient: LinearGradient(
-              colors: [
-                Theme.of(context).colorScheme.primary,
-                Theme.of(context).colorScheme.secondary,
-              ],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-            ),
+            gradient: HeaderColors.gradientOf(context),
           ),
         ),
       ),
@@ -405,7 +401,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         children: [
           Text(
             'Customize your app preferences',
-            style: TextStyle(color: Colors.grey[600], fontSize: 14),
+            style: TextStyle(color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6), fontSize: 14),
           ),
           const SizedBox(height: 24),
 
@@ -425,6 +421,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     : 'Light',
                 onTap: _pickTheme,
               ),
+              const SizedBox(height: 8),
+              const CustomizationSettings(),
             ],
           ),
           const SizedBox(height: 16),
@@ -447,7 +445,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
                 subtitle: Text(
                   'Configure PIN and biometric authentication',
-                  style: TextStyle(fontSize: 12, color: Colors.grey[600]),
+                  style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6)),
                 ),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () async {
@@ -463,6 +461,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           const SizedBox(height: 16),
 
+          _buildSectionCard(
+            icon: Icons.mark_email_unread_outlined,
+            title: 'Import from messages',
+            subtitle: 'You confirm every transaction before it is added',
+            children: const [MessageImportSwitches()],
+          ),
+          const SizedBox(height: 16),
+
           // // Data Management Section
           // _buildSectionCard(
           //   icon: Icons.storage,
@@ -473,12 +479,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
           //       leading: Container(
           //         padding: const EdgeInsets.all(8),
           //         decoration: BoxDecoration(
-          //           color: const Color(0xFF10B981).withOpacity(0.1),
+          //           color: const Color(0xFF16A34A).withOpacity(0.1),
           //           borderRadius: BorderRadius.circular(8),
           //         ),
           //         child: const Icon(
           //           Icons.file_download,
-          //           color: Color(0xFF10B981),
+          //           color: Color(0xFF16A34A),
           //         ),
           //       ),
           //       title: const Text('Export to Excel'),
@@ -535,7 +541,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           //       const SizedBox(height: 4),
           //       Text(
           //         'Irreversible actions - proceed with caution',
-          //         style: TextStyle(fontSize: 12, color: Colors.grey[600]),
+          //         style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6)),
           //       ),
           //       const SizedBox(height: 16),
 
@@ -573,7 +579,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           //                         'Delete all transactions from a specific year or month',
           //                         style: TextStyle(
           //                           fontSize: 12,
-          //                           color: Colors.grey[600],
+          //                           color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6),
           //                         ),
           //                       ),
           //                     ],
@@ -745,7 +751,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           //                         'Permanently delete all transactions, categories, budgets, loans, credit cards, and settings',
           //                         style: TextStyle(
           //                           fontSize: 12,
-          //                           color: Colors.grey[600],
+          //                           color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6),
           //                         ),
           //                       ),
           //                     ],
@@ -783,33 +789,37 @@ class _SettingsScreenState extends State<SettingsScreen> {
             child: Column(
               children: [
                 Container(
-                  padding: const EdgeInsets.all(12),
+                  padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
-                    color: Theme.of(context).colorScheme.primaryContainer,
-                    borderRadius: BorderRadius.circular(12),
+                    gradient: HeaderColors.gradientOf(context),
+                    shape: BoxShape.circle,
                   ),
-                  child: Icon(
+                  child: const Icon(
                     Icons.account_balance_wallet,
-                    size: 32,
-                    color: Theme.of(context).colorScheme.primary,
+                    size: 30,
+                    color: Colors.white,
                   ),
                 ),
                 const SizedBox(height: 12),
                 const Text(
-                  'SpendWise - Smart Finance Tracker',
-                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                  'SpendWise',
+                  style: TextStyle(fontWeight: FontWeight.w900, fontSize: 18),
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(height: 2),
+                Text(
+                  'Smart Finance Tracker',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    fontSize: 12,
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
+                ),
+                const SizedBox(height: 6),
                 Text(
                   _appVersion.isEmpty
                       ? 'Version loading...'
                       : 'Version $_appVersion',
-                  style: TextStyle(color: Colors.grey[600], fontSize: 12),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  'Track your finances with ease',
-                  style: TextStyle(color: Colors.grey[600], fontSize: 12),
+                  style: TextStyle(color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.5), fontSize: 11),
                 ),
               ],
             ),
@@ -868,6 +878,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (result != null) {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setInt('themeMode', result.index);
+      if (!mounted) return;
       setState(() => _themeMode = result);
       widget.onSettingsChanged?.call();
     }
@@ -968,7 +979,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       title: Text(title, style: const TextStyle(fontWeight: FontWeight.w500)),
       subtitle: Text(
         subtitle,
-        style: TextStyle(fontSize: 12, color: Colors.grey[600]),
+        style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6)),
       ),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
@@ -1002,11 +1013,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
       title: Text(title, style: const TextStyle(fontWeight: FontWeight.w500)),
       subtitle: Text(
         subtitle,
-        style: TextStyle(fontSize: 12, color: Colors.grey[600]),
+        style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6)),
       ),
       value: value,
       onChanged: onChanged,
-      activeThumbColor: const Color(0xFF10B981),
+      activeThumbColor: const Color(0xFF16A34A),
     );
   }
 

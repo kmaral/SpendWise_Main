@@ -42,6 +42,7 @@ class ExcelHelper {
         TextCellValue('Debit'),
         TextCellValue('Balance'),
         TextCellValue('Remarks'),
+        TextCellValue('Tags'),
       ]);
 
       // Sort transactions by date
@@ -85,11 +86,12 @@ class ExcelHelper {
           t.type == 'expense' ? DoubleCellValue(t.amount) : TextCellValue(''),
           DoubleCellValue(runningBalance),
           TextCellValue(remarks),
+          TextCellValue(t.additionalCategories.join(', ')),
         ]);
       }
 
       // Style headers
-      for (int col = 0; col < 7; col++) {
+      for (int col = 0; col < 8; col++) {
         final cell = sheet.cell(
           CellIndex.indexByColumnRow(columnIndex: col, rowIndex: 0),
         );
@@ -101,7 +103,7 @@ class ExcelHelper {
       }
 
       // Auto-fit columns
-      for (int col = 0; col < 7; col++) {
+      for (int col = 0; col < 8; col++) {
         sheet.setColumnWidth(col, 15);
       }
 
@@ -452,6 +454,16 @@ class ExcelHelper {
           final remarksCell = row.length > 6 ? row[6] : null;
           final remarks = remarksCell?.value?.toString();
 
+          // Parse additional categories (column H - index 7), comma-separated
+          final additionalCategoriesCell = row.length > 7 ? row[7] : null;
+          final additionalCategories = (additionalCategoriesCell?.value
+                      ?.toString() ??
+                  '')
+              .split(',')
+              .map((c) => c.trim())
+              .where((c) => c.isNotEmpty && c != category)
+              .toList();
+
           // Determine transaction type and amount
           String type;
           double amount;
@@ -475,6 +487,7 @@ class ExcelHelper {
             type: type,
             date: date,
             notes: remarks,
+            additionalCategories: additionalCategories,
           );
 
           transactions.add(transaction);

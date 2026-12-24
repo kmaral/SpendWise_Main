@@ -35,7 +35,10 @@ class Category {
   IconData get iconData {
     if (iconCode != null) {
       // Look up the icon in the explicit const map so tree-shaking still works.
-      return _kCategoryIconMap[iconCode!] ?? Icons.category;
+      final known = _kCategoryIconMap[iconCode!];
+      if (known != null) return known;
+      // The built-in categories carry codes from an older icon font, so fall
+      // through to the icon's name for those.
     }
 
     // Try to parse icon string to IconData
@@ -97,6 +100,13 @@ class Category {
       'Wallet': Icons.wallet,
       'CreditCard': Icons.credit_card,
       'Receipt': Icons.receipt,
+      'Laptop': Icons.computer,
+      'TrendingUp': Icons.trending_up,
+      'Gift': Icons.card_giftcard,
+      'Stars': Icons.stars,
+      'Refund': Icons.currency_exchange,
+      'CompareArrows': Icons.compare_arrows,
+      'AttachMoney': Icons.attach_money,
       'Category': Icons.category,
     };
 

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../../theme/app_colors.dart';
 
 enum SecurityAuthType {
   pin,
@@ -247,66 +248,71 @@ class _AppLockScreenState extends State<AppLockScreen>
       resizeToAvoidBottomInset: false,
       body: _SecurityBackground(
         child: SafeArea(
-          child: Column(
-            children: [
-              const Spacer(),
-              const _SecurityLogo(),
-              const SizedBox(height: 8),
-              Text(
-                _authType == SecurityAuthType.both
-                    ? 'Use biometric or enter your PIN'
-                    : _showPin
-                    ? 'Enter your PIN'
-                    : 'Authenticate to continue',
-                style: TextStyle(
-                  color: Colors.white.withValues(alpha: 0.78),
-                  fontSize: 14,
-                ),
-              ),
-              const SizedBox(height: 42),
-              if (_showPin) ...[
-                AnimatedBuilder(
-                  animation: _shakeAnimation,
-                  builder: (context, child) {
-                    return Transform.translate(
-                      offset: Offset(_shakeAnimation.value, 0),
-                      child: child,
-                    );
-                  },
-                  child: _PinDots(length: _pin.length),
-                ),
-                _MessageText(message: _message),
-                const SizedBox(height: 34),
-                _PinPad(
-                  onDigit: _enterDigit,
-                  onDelete: _deleteDigit,
-                  leadingButton: _authType == SecurityAuthType.both
-                      ? _PinPadIconButton(
-                          icon: Icons.fingerprint,
-                          tooltip: 'Use biometric authentication',
-                          onTap: _authenticateWithBiometrics,
-                        )
-                      : null,
-                ),
-              ] else ...[
-                _BiometricButton(
-                  loading: _authInProgress,
-                  onTap: _authenticateWithBiometrics,
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  _authInProgress
-                      ? 'Waiting for authentication'
-                      : 'Tap to retry',
-                  style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.78),
-                    fontSize: 14,
+          // Scrolls when the PIN pad is taller than the screen (landscape,
+          // large text).
+          child: Center(
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const _SecurityLogo(),
+                  const SizedBox(height: 8),
+                  Text(
+                    _authType == SecurityAuthType.both
+                        ? 'Use biometric or enter your PIN'
+                        : _showPin
+                        ? 'Enter your PIN'
+                        : 'Authenticate to continue',
+                    style: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.78),
+                      fontSize: 14,
+                    ),
                   ),
-                ),
-                _MessageText(message: _message),
-              ],
-              const Spacer(),
-            ],
+                  const SizedBox(height: 42),
+                  if (_showPin) ...[
+                    AnimatedBuilder(
+                      animation: _shakeAnimation,
+                      builder: (context, child) {
+                        return Transform.translate(
+                          offset: Offset(_shakeAnimation.value, 0),
+                          child: child,
+                        );
+                      },
+                      child: _PinDots(length: _pin.length),
+                    ),
+                    _MessageText(message: _message),
+                    const SizedBox(height: 34),
+                    _PinPad(
+                      onDigit: _enterDigit,
+                      onDelete: _deleteDigit,
+                      leadingButton: _authType == SecurityAuthType.both
+                          ? _PinPadIconButton(
+                              icon: Icons.fingerprint,
+                              tooltip: 'Use biometric authentication',
+                              onTap: _authenticateWithBiometrics,
+                            )
+                          : null,
+                    ),
+                  ] else ...[
+                    _BiometricButton(
+                      loading: _authInProgress,
+                      onTap: _authenticateWithBiometrics,
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      _authInProgress
+                          ? 'Waiting for authentication'
+                          : 'Tap to retry',
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.78),
+                        fontSize: 14,
+                      ),
+                    ),
+                    _MessageText(message: _message),
+                  ],
+                ],
+              ),
+            ),
           ),
         ),
       ),
@@ -540,6 +546,9 @@ class _SecuritySettingsScreenState extends State<SecuritySettingsScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('App Security'),
+        flexibleSpace: Container(
+          decoration: BoxDecoration(gradient: HeaderColors.gradientOf(context)),
+        ),
         actions: [
           TextButton(
             onPressed: _loading ? null : _save,
@@ -664,16 +673,9 @@ class _SecurityBackground extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
     return SizedBox.expand(
       child: DecoratedBox(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            colors: [colorScheme.primary, colorScheme.secondary],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-          ),
-        ),
+        decoration: BoxDecoration(gradient: HeaderColors.gradientOf(context)),
         child: child,
       ),
     );
@@ -688,11 +690,14 @@ class _SecurityLogo extends StatelessWidget {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Image.asset(
-          'assets/icon/spendwise_rupee_spin_upright.gif',
-          width: 96,
-          height: 96,
-          fit: BoxFit.contain,
+        // The artwork has a white background; the circle makes it a badge.
+        ClipOval(
+          child: Image.asset(
+            'assets/icon/spendwise_rupee_spin_upright.gif',
+            width: 96,
+            height: 96,
+            fit: BoxFit.contain,
+          ),
         ),
         const SizedBox(height: 10),
         const Text(
@@ -700,7 +705,8 @@ class _SecurityLogo extends StatelessWidget {
           style: TextStyle(
             color: Colors.white,
             fontSize: 28,
-            fontWeight: FontWeight.bold,
+            fontWeight: FontWeight.w900,
+            letterSpacing: -0.3,
           ),
         ),
       ],

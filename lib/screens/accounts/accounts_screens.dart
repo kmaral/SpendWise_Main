@@ -2,6 +2,12 @@ import 'package:flutter/material.dart';
 
 import '../../data/data_manager.dart';
 import '../../models/models.dart';
+import '../../widgets/empty_state.dart';
+import '../../widgets/gradient_hero_card.dart';
+import '../../widgets/money_text.dart';
+import '../../theme/app_colors.dart';
+import '../../utils/money_format.dart';
+import '../../utils/form_validators.dart';
 
 class AccountsScreen extends StatelessWidget {
   final List<Account> accounts;
@@ -23,100 +29,49 @@ class AccountsScreen extends StatelessWidget {
 
     return accounts.isEmpty
         ? Center(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(
-                  Icons.account_balance_wallet,
-                  size: 64,
-                  color: Colors.grey.shade400,
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  'No accounts',
-                  style: TextStyle(color: Colors.grey.shade600),
-                ),
-                const SizedBox(height: 8),
-                const Text(
-                  'Tap + to add an account',
-                  style: TextStyle(fontSize: 12),
-                ),
-              ],
+            child: EmptyState(
+              icon: Icons.account_balance_wallet_outlined,
+              title: 'No accounts yet',
+              subtitle: 'Tap + to add your first account',
             ),
           )
         : Column(
             children: [
               // Total Balance Card
-              Container(
-                margin: const EdgeInsets.all(16),
-                padding: const EdgeInsets.all(20),
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [
-                      Theme.of(context).colorScheme.primaryContainer,
-                      Theme.of(context).colorScheme.secondaryContainer,
-                    ],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: GradientHeroCard(
+                  label: 'TOTAL BALANCE',
+                  icon: Icons.account_balance_wallet,
+                  amount: MoneyText(
+                    totalBalance,
+                    currency: currency,
+                    compact: true,
                   ),
-                  borderRadius: BorderRadius.circular(20),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Theme.of(
-                        context,
-                      ).colorScheme.primary.withOpacity(0.1),
-                      blurRadius: 10,
-                      offset: const Offset(0, 4),
+                  trailing: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
                     ),
-                  ],
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(
-                          Icons.account_balance_wallet,
-                          color: Theme.of(context).colorScheme.primary,
-                          size: 24,
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          'Total Balance',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w600,
-                            color: Theme.of(context).colorScheme.onSurface,
-                          ),
-                        ),
-                      ],
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.18),
+                      borderRadius: BorderRadius.circular(12),
                     ),
-                    const SizedBox(height: 12),
-                    Text(
-                      '$currency${totalBalance.toStringAsFixed(2)}',
-                      style: TextStyle(
-                        fontSize: 32,
-                        fontWeight: FontWeight.bold,
-                        color: Theme.of(context).colorScheme.primary,
+                    child: Text(
+                      '${accounts.length} account${accounts.length == 1 ? '' : 's'}',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
-                    const SizedBox(height: 4),
-                    Text(
-                      'Across ${accounts.length} account${accounts.length == 1 ? '' : 's'}',
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: Theme.of(
-                          context,
-                        ).colorScheme.onSurface.withOpacity(0.7),
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
               ),
               // Accounts List
               Expanded(
                 child: ListView.builder(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 96),
                   itemCount: accounts.length,
                   itemBuilder: (context, i) {
                     final account = accounts[i];
@@ -134,11 +89,12 @@ class AccountsScreen extends StatelessWidget {
                         subtitle: Text(
                           account.type.replaceAll('_', ' ').toUpperCase(),
                         ),
-                        trailing: Text(
-                          '$currency${account.balance.toStringAsFixed(2)}',
+                        trailing: MoneyText(
+                          account.balance,
+                          currency: currency,
                           style: const TextStyle(
                             fontSize: 16,
-                            fontWeight: FontWeight.bold,
+                            fontWeight: FontWeight.w800,
                           ),
                         ),
                         onTap: () async {
@@ -200,21 +156,14 @@ class _AddAccountScreenState extends State<AddAccountScreen> {
         title: const Text('Add Account'),
         elevation: 0,
         flexibleSpace: Container(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              colors: [
-                Theme.of(context).colorScheme.primary,
-                Theme.of(context).colorScheme.secondary,
-              ],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-            ),
-          ),
+          decoration: BoxDecoration(gradient: HeaderColors.gradientOf(context)),
         ),
       ),
       body: Form(
         key: _formKey,
         child: ListView(
+          // Keeps every field built, so validate() checks scrolled-off ones.
+          cacheExtent: 10000,
           padding: const EdgeInsets.all(16),
           children: [
             TextFormField(
@@ -262,7 +211,7 @@ class _AddAccountScreenState extends State<AddAccountScreen> {
                 prefixText: widget.currency,
               ),
               keyboardType: TextInputType.number,
-              validator: (v) => v?.isEmpty ?? true ? 'Required' : null,
+              validator: validateNumber,
             ),
             if (_type == 'bank' || _type == 'credit_card') ...[
               const SizedBox(height: 16),
@@ -378,7 +327,7 @@ class _AddAccountScreenState extends State<AddAccountScreen> {
           color: Theme.of(context).scaffoldBackgroundColor,
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withOpacity(0.1),
+              color: Colors.black.withValues(alpha: 0.1),
               blurRadius: 10,
               offset: const Offset(0, -5),
             ),
@@ -391,8 +340,6 @@ class _AddAccountScreenState extends State<AddAccountScreen> {
             label: const Text('Add Account'),
             style: ElevatedButton.styleFrom(
               padding: const EdgeInsets.all(16),
-              backgroundColor: const Color(0xFF2196F3),
-              foregroundColor: Colors.white,
               elevation: 0,
             ),
           ),
@@ -495,7 +442,7 @@ class _EditAccountScreenState extends State<EditAccountScreen> {
     super.initState();
     _nameCtrl = TextEditingController(text: widget.account.name);
     _balanceCtrl = TextEditingController(
-      text: widget.account.balance.toString(),
+      text: editableNumber(widget.account.balance),
     );
     _accountHolderNameCtrl = TextEditingController(
       text: widget.account.accountHolderName ?? '',
@@ -526,16 +473,7 @@ class _EditAccountScreenState extends State<EditAccountScreen> {
         title: const Text('Edit Account'),
         elevation: 0,
         flexibleSpace: Container(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              colors: [
-                Theme.of(context).colorScheme.primary,
-                Theme.of(context).colorScheme.secondary,
-              ],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-            ),
-          ),
+          decoration: BoxDecoration(gradient: HeaderColors.gradientOf(context)),
         ),
         actions: [
           IconButton(icon: const Icon(Icons.delete), onPressed: _delete),
@@ -544,6 +482,8 @@ class _EditAccountScreenState extends State<EditAccountScreen> {
       body: Form(
         key: _formKey,
         child: ListView(
+          // Keeps every field built, so validate() checks scrolled-off ones.
+          cacheExtent: 10000,
           padding: const EdgeInsets.only(
             left: 16,
             right: 16,
@@ -595,7 +535,7 @@ class _EditAccountScreenState extends State<EditAccountScreen> {
                 prefixText: widget.currency,
               ),
               keyboardType: TextInputType.number,
-              validator: (v) => v?.isEmpty ?? true ? 'Required' : null,
+              validator: validateNumber,
             ),
             if (_type == 'bank' || _type == 'credit_card') ...[
               const SizedBox(height: 16),
@@ -710,7 +650,7 @@ class _EditAccountScreenState extends State<EditAccountScreen> {
           color: Theme.of(context).scaffoldBackgroundColor,
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withOpacity(0.1),
+              color: Colors.black.withValues(alpha: 0.1),
               blurRadius: 10,
               offset: const Offset(0, -5),
             ),
@@ -723,8 +663,6 @@ class _EditAccountScreenState extends State<EditAccountScreen> {
             label: const Text('Update Account'),
             style: ElevatedButton.styleFrom(
               padding: const EdgeInsets.all(16),
-              backgroundColor: const Color(0xFF2196F3),
-              foregroundColor: Colors.white,
               elevation: 0,
             ),
           ),
@@ -740,24 +678,21 @@ class _EditAccountScreenState extends State<EditAccountScreen> {
       name: _nameCtrl.text,
       type: _type,
       balance: double.parse(_balanceCtrl.text),
-      accountHolderName: _accountHolderNameCtrl.text.isEmpty
-          ? null
-          : _accountHolderNameCtrl.text,
-      accountNumber: _accountNumberCtrl.text.isEmpty
-          ? null
-          : _accountNumberCtrl.text,
-      bankName: _bankNameCtrl.text.isEmpty ? null : _bankNameCtrl.text,
-      branchName: _branchNameCtrl.text.isEmpty ? null : _branchNameCtrl.text,
       isDefault: _isDefault,
-      ifscCode: _ifscCodeCtrl.text.isEmpty ? null : _ifscCodeCtrl.text,
-      debitCardNumber: _debitCardNumberCtrl.text.isEmpty
-          ? null
-          : _debitCardNumberCtrl.text,
-      debitCardExpiry: _debitCardExpiryCtrl.text.isEmpty
-          ? null
-          : _debitCardExpiryCtrl.text,
-      linkedCardId: _linkedCardId,
     );
+    // Set directly: copyWith treats null as "unchanged", so a cleared field
+    // would silently come back.
+    String? orNull(TextEditingController c) =>
+        c.text.trim().isEmpty ? null : c.text.trim();
+    updated
+      ..accountHolderName = orNull(_accountHolderNameCtrl)
+      ..accountNumber = orNull(_accountNumberCtrl)
+      ..bankName = orNull(_bankNameCtrl)
+      ..branchName = orNull(_branchNameCtrl)
+      ..ifscCode = orNull(_ifscCodeCtrl)
+      ..debitCardNumber = orNull(_debitCardNumberCtrl)
+      ..debitCardExpiry = orNull(_debitCardExpiryCtrl)
+      ..linkedCardId = _linkedCardId;
 
     await DataManager.saveAccount(updated);
 
@@ -782,7 +717,10 @@ class _EditAccountScreenState extends State<EditAccountScreen> {
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Delete', style: TextStyle(color: Colors.red)),
+            child: Text(
+              'Delete',
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
           ),
         ],
       ),

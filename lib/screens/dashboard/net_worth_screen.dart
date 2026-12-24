@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import '../../models/models.dart';
+import '../../theme/app_colors.dart';
+import '../../utils/money_format.dart';
 
 class NetWorthScreen extends StatelessWidget {
   final List<Account> accounts;
@@ -42,7 +44,7 @@ class NetWorthScreen extends StatelessWidget {
 
     final netWorth = totalAssets - totalLiabilities;
     final netWorthColor =
-        netWorth >= 0 ? const Color(0xFF10B981) : const Color(0xFFEF4444);
+        netWorth >= 0 ? AppColors.income(context) : AppColors.expense(context);
 
     // Asset ratio for progress indicator (clamp to [0,1])
     final assetRatio = (totalAssets + totalLiabilities) > 0
@@ -66,14 +68,7 @@ class NetWorthScreen extends StatelessWidget {
         elevation: 0,
         flexibleSpace: Container(
           decoration: BoxDecoration(
-            gradient: LinearGradient(
-              colors: [
-                Theme.of(context).colorScheme.primary,
-                Theme.of(context).colorScheme.secondary,
-              ],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-            ),
+            gradient: HeaderColors.gradientOf(context),
           ),
         ),
       ),
@@ -93,7 +88,7 @@ class NetWorthScreen extends StatelessWidget {
 
           // ── ASSETS ──────────────────────────────────────────────────────────
           _sectionHeader(context, 'Assets', totalAssets, currency,
-              const Color(0xFF10B981), Icons.trending_up),
+              AppColors.income(context), Icons.trending_up),
           const SizedBox(height: 10),
 
           // Bank & Cash Accounts
@@ -121,6 +116,7 @@ class NetWorthScreen extends StatelessWidget {
             currency: currency,
             extraInfo: investmentInvested > 0
                 ? _gainBadge(
+                    context,
                     investmentValue - investmentInvested,
                     (investmentValue - investmentInvested) /
                         investmentInvested *
@@ -128,7 +124,7 @@ class NetWorthScreen extends StatelessWidget {
                     currency)
                 : null,
             children: investments.isEmpty
-                ? [_emptyTile('No investments added')]
+                ? [_emptyTile(context, 'No investments added')]
                 : invByType.entries.map((e) {
                     final typeTotal =
                         e.value.fold(0.0, (s, i) => s + i.currentValue);
@@ -144,7 +140,7 @@ class NetWorthScreen extends StatelessWidget {
 
           // ── LIABILITIES ─────────────────────────────────────────────────────
           _sectionHeader(context, 'Liabilities', totalLiabilities, currency,
-              const Color(0xFFEF4444), Icons.trending_down),
+              AppColors.expense(context), Icons.trending_down),
           const SizedBox(height: 10),
 
           // Loans
@@ -156,7 +152,7 @@ class NetWorthScreen extends StatelessWidget {
             total: totalLoanRemaining,
             currency: currency,
             children: activeLoans.isEmpty
-                ? [_emptyTile('No active loans')]
+                ? [_emptyTile(context, 'No active loans')]
                 : activeLoans
                     .map((l) => _LoanTile(loan: l, currency: currency))
                     .toList(),
@@ -173,13 +169,17 @@ class NetWorthScreen extends StatelessWidget {
             currency: currency,
             extraInfo: totalCardLimit > 0
                 ? Text(
-                    'Limit: $currency${_fmt(totalCardLimit)}',
+                    'Limit: ${formatMoney(totalCardLimit, currency, compact: true)}',
                     style: TextStyle(
-                        fontSize: 11, color: Colors.grey[500]),
+                        fontSize: 11,
+                        color: Theme.of(context)
+                            .colorScheme
+                            .onSurface
+                            .withValues(alpha: 0.55)),
                   )
                 : null,
             children: activeCards.isEmpty
-                ? [_emptyTile('No active credit cards')]
+                ? [_emptyTile(context, 'No active credit cards')]
                 : activeCards
                     .map((c) =>
                         _CreditCardTile(card: c, currency: currency))
@@ -209,15 +209,19 @@ class NetWorthScreen extends StatelessWidget {
                               color: netWorthColor)),
                       const SizedBox(height: 2),
                       Text(
-                        '$currency${_fmt(totalAssets)} − $currency${_fmt(totalLiabilities)}',
+                        '${formatMoney(totalAssets, currency, compact: true)} − ${formatMoney(totalLiabilities, currency, compact: true)}',
                         style: TextStyle(
-                            fontSize: 12, color: Colors.grey[500]),
+                            fontSize: 12,
+                            color: Theme.of(context)
+                                .colorScheme
+                                .onSurface
+                                .withValues(alpha: 0.55)),
                       ),
                     ],
                   ),
                 ),
                 Text(
-                  '${netWorth >= 0 ? '+' : ''}$currency${_fmt(netWorth)}',
+                  '${netWorth >= 0 ? '+' : ''}${formatMoney(netWorth, currency, compact: true)}',
                   style: TextStyle(
                       fontSize: 22,
                       fontWeight: FontWeight.bold,
@@ -255,7 +259,7 @@ class NetWorthScreen extends StatelessWidget {
               color: color.withValues(alpha: 0.1),
               borderRadius: BorderRadius.circular(10)),
           child: Text(
-            '$currency${_fmt(total)}',
+            formatMoney(total, currency, compact: true),
             style: TextStyle(
                 fontWeight: FontWeight.bold, fontSize: 14, color: color),
           ),
@@ -264,32 +268,24 @@ class NetWorthScreen extends StatelessWidget {
     );
   }
 
-  Widget _gainBadge(double gain, double pct, String currency) {
+  Widget _gainBadge(BuildContext context, double gain, double pct, String currency) {
     final color =
-        gain >= 0 ? const Color(0xFF10B981) : const Color(0xFFEF4444);
+        gain >= 0 ? AppColors.income(context) : AppColors.expense(context);
     return Text(
-      '${gain >= 0 ? '+' : ''}$currency${_fmt(gain)} (${pct.toStringAsFixed(1)}%)',
+      '${gain >= 0 ? '+' : ''}${formatMoney(gain, currency, compact: true)} (${pct.toStringAsFixed(1)}%)',
       style: TextStyle(
           fontSize: 11, color: color, fontWeight: FontWeight.w600),
     );
   }
 
-  ListTile _emptyTile(String msg) => ListTile(
+  ListTile _emptyTile(BuildContext context, String msg) => ListTile(
         dense: true,
         title: Text(msg,
-            style: TextStyle(fontSize: 13, color: Colors.grey[500])),
+            style: TextStyle(
+                fontSize: 13,
+                color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.55))),
       );
 
-  static String _fmt(double v) {
-    if (v.abs() >= 10000000) {
-      return '${(v / 10000000).toStringAsFixed(2)}Cr';
-    } else if (v.abs() >= 100000) {
-      return '${(v / 100000).toStringAsFixed(2)}L';
-    } else if (v.abs() >= 1000) {
-      return NumberFormat('#,##0').format(v.truncate());
-    }
-    return v.toStringAsFixed(0);
-  }
 }
 
 // ── Net Worth summary card ────────────────────────────────────────────────────
@@ -311,8 +307,6 @@ class _NetWorthCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final netColor =
-        netWorth >= 0 ? const Color(0xFF10B981) : const Color(0xFFEF4444);
     final cs = Theme.of(context).colorScheme;
     return Card(
       elevation: 4,
@@ -320,11 +314,7 @@ class _NetWorthCard extends StatelessWidget {
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       child: Container(
         decoration: BoxDecoration(
-          gradient: LinearGradient(
-            colors: [cs.primary, cs.secondary],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-          ),
+          gradient: HeaderColors.gradientOf(context),
           borderRadius: BorderRadius.circular(20),
         ),
         padding: const EdgeInsets.all(22),
@@ -343,11 +333,11 @@ class _NetWorthCard extends StatelessWidget {
             FittedBox(
               fit: BoxFit.scaleDown,
               child: Text(
-                '${netWorth >= 0 ? '+' : ''}$currency${NetWorthScreen._fmt(netWorth)}',
-                style: TextStyle(
+                formatMoney(netWorth, currency, compact: true),
+                style: const TextStyle(
                   fontSize: 36,
                   fontWeight: FontWeight.bold,
-                  color: netWorth == 0 ? Colors.white : netColor,
+                  color: Colors.white,
                 ),
               ),
             ),
@@ -356,11 +346,11 @@ class _NetWorthCard extends StatelessWidget {
               children: [
                 Expanded(
                     child: _chip('Assets', totalAssets,
-                        const Color(0xFF34D399), currency)),
+                        currency)),
                 const SizedBox(width: 10),
                 Expanded(
                     child: _chip('Liabilities', totalLiabilities,
-                        const Color(0xFFF87171), currency)),
+                        currency)),
               ],
             ),
             const SizedBox(height: 16),
@@ -417,7 +407,7 @@ class _NetWorthCard extends StatelessWidget {
     );
   }
 
-  Widget _chip(String label, double amount, Color color, String currency) {
+  Widget _chip(String label, double amount, String currency) {
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
       decoration: BoxDecoration(
@@ -439,9 +429,11 @@ class _NetWorthCard extends StatelessWidget {
           FittedBox(
             fit: BoxFit.scaleDown,
             child: Text(
-              '$currency${NetWorthScreen._fmt(amount)}',
-              style: TextStyle(
-                  fontSize: 16, fontWeight: FontWeight.bold, color: color),
+              formatMoney(amount, currency, compact: true),
+              style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                  color: Colors.white),
             ),
           ),
         ],
@@ -519,7 +511,7 @@ class _ExpandableCardState extends State<_ExpandableCard> {
                                 fontWeight: FontWeight.bold, fontSize: 14)),
                         Text(widget.subtitle,
                             style: TextStyle(
-                                fontSize: 11, color: Colors.grey[500])),
+                                fontSize: 11, color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.55))),
                         if (widget.extraInfo != null) widget.extraInfo!,
                       ],
                     ),
@@ -528,7 +520,7 @@ class _ExpandableCardState extends State<_ExpandableCard> {
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
                       Text(
-                        '${widget.currency}${NetWorthScreen._fmt(widget.total)}',
+                        formatMoney(widget.total, widget.currency, compact: true),
                         style: TextStyle(
                             fontWeight: FontWeight.bold,
                             fontSize: 15,
@@ -539,7 +531,7 @@ class _ExpandableCardState extends State<_ExpandableCard> {
                             ? Icons.keyboard_arrow_up
                             : Icons.keyboard_arrow_down,
                         size: 18,
-                        color: Colors.grey[500],
+                        color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.55),
                       ),
                     ],
                   ),
@@ -589,18 +581,18 @@ class _AccountTile extends StatelessWidget {
                     style: const TextStyle(
                         fontWeight: FontWeight.w600, fontSize: 13)),
                 Text(account.type.replaceAll('_', ' ').toUpperCase(),
-                    style: TextStyle(fontSize: 10, color: Colors.grey[500])),
+                    style: TextStyle(fontSize: 10, color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.55))),
               ],
             ),
           ),
           Text(
-            '$currency${NetWorthScreen._fmt(account.balance)}',
+            formatMoney(account.balance, currency, compact: true),
             style: TextStyle(
                 fontWeight: FontWeight.bold,
                 fontSize: 14,
                 color: account.balance >= 0
-                    ? const Color(0xFF10B981)
-                    : const Color(0xFFEF4444)),
+                    ? AppColors.income(context)
+                    : AppColors.expense(context)),
           ),
         ],
       ),
@@ -627,7 +619,7 @@ class _InvestmentTypeTile extends StatelessWidget {
         investments.fold(0.0, (s, i) => s + i.investedAmount);
     final gain = typeTotal - typeInvested;
     final gainColor =
-        gain >= 0 ? const Color(0xFF10B981) : const Color(0xFFEF4444);
+        gain >= 0 ? AppColors.income(context) : AppColors.expense(context);
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
@@ -642,19 +634,19 @@ class _InvestmentTypeTile extends StatelessWidget {
                         fontWeight: FontWeight.w600, fontSize: 13)),
                 Text(
                     '${investments.length} holding${investments.length != 1 ? 's' : ''}'
-                    ' · invested $currency${NetWorthScreen._fmt(typeInvested)}',
-                    style: TextStyle(fontSize: 11, color: Colors.grey[500])),
+                    ' · invested ${formatMoney(typeInvested, currency, compact: true)}',
+                    style: TextStyle(fontSize: 11, color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.55))),
               ],
             ),
           ),
           Column(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
-              Text('$currency${NetWorthScreen._fmt(typeTotal)}',
+              Text(formatMoney(typeTotal, currency, compact: true),
                   style: const TextStyle(
                       fontWeight: FontWeight.bold, fontSize: 14)),
               Text(
-                '${gain >= 0 ? '+' : ''}$currency${NetWorthScreen._fmt(gain)}',
+                '${gain >= 0 ? '+' : ''}${formatMoney(gain, currency, compact: true)}',
                 style: TextStyle(
                     fontSize: 11,
                     color: gainColor,
@@ -696,12 +688,12 @@ class _LoanTile extends StatelessWidget {
                     if (loan.lender != null)
                       Text(loan.lender!,
                           style: TextStyle(
-                              fontSize: 11, color: Colors.grey[500])),
+                              fontSize: 11, color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.55))),
                     Text(
-                        'EMI: $currency${NetWorthScreen._fmt(loan.emiAmount)}'
+                        'EMI: ${formatMoney(loan.emiAmount, currency, compact: true)}'
                         ' · ${loan.paymentsRemaining} payments left',
                         style: TextStyle(
-                            fontSize: 11, color: Colors.grey[500])),
+                            fontSize: 11, color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.55))),
                   ],
                 ),
               ),
@@ -709,16 +701,16 @@ class _LoanTile extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   Text(
-                    '$currency${NetWorthScreen._fmt(loan.remainingAmount)}',
-                    style: const TextStyle(
+                    formatMoney(loan.remainingAmount, currency, compact: true),
+                    style: TextStyle(
                         fontWeight: FontWeight.bold,
                         fontSize: 14,
-                        color: Color(0xFFEF4444)),
+                        color: AppColors.expense(context)),
                   ),
                   Text(
-                    'of $currency${NetWorthScreen._fmt(loan.principalAmount)}',
+                    'of ${formatMoney(loan.principalAmount, currency, compact: true)}',
                     style:
-                        TextStyle(fontSize: 10, color: Colors.grey[500]),
+                        TextStyle(fontSize: 10, color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.55)),
                   ),
                 ],
               ),
@@ -730,16 +722,16 @@ class _LoanTile extends StatelessWidget {
             child: LinearProgressIndicator(
               value: paidPct,
               backgroundColor:
-                  const Color(0xFFEF4444).withValues(alpha: 0.2),
-              valueColor: const AlwaysStoppedAnimation<Color>(
-                  Color(0xFF10B981)),
+                  AppColors.expense(context).withValues(alpha: 0.2),
+              valueColor: AlwaysStoppedAnimation<Color>(
+                  AppColors.income(context)),
               minHeight: 4,
             ),
           ),
           const SizedBox(height: 2),
           Text(
             '${(paidPct * 100).toStringAsFixed(0)}% paid',
-            style: TextStyle(fontSize: 10, color: Colors.grey[500]),
+            style: TextStyle(fontSize: 10, color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.55)),
           ),
         ],
       ),
@@ -757,10 +749,10 @@ class _CreditCardTile extends StatelessWidget {
     final utilPct =
         (card.utilizationPercent / 100).clamp(0.0, 1.0);
     final utilColor = utilPct > 0.9
-        ? const Color(0xFFEF4444)
+        ? AppColors.expense(context)
         : utilPct > 0.7
-            ? const Color(0xFFF59E0B)
-            : const Color(0xFF10B981);
+            ? AppColors.warning(context)
+            : AppColors.income(context);
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
@@ -779,12 +771,12 @@ class _CreditCardTile extends StatelessWidget {
                     if (card.bank != null)
                       Text(card.bank!,
                           style: TextStyle(
-                              fontSize: 11, color: Colors.grey[500])),
+                              fontSize: 11, color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.55))),
                     Text(
-                        'Limit: $currency${NetWorthScreen._fmt(card.creditLimit)}'
+                        'Limit: ${formatMoney(card.creditLimit, currency, compact: true)}'
                         ' · Due: ${DateFormat('dd MMM').format(card.dueDate)}',
                         style: TextStyle(
-                            fontSize: 11, color: Colors.grey[500])),
+                            fontSize: 11, color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.55))),
                   ],
                 ),
               ),
@@ -792,7 +784,7 @@ class _CreditCardTile extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   Text(
-                    '$currency${NetWorthScreen._fmt(card.outstandingAmount)}',
+                    formatMoney(card.outstandingAmount, currency, compact: true),
                     style: const TextStyle(
                         fontWeight: FontWeight.bold,
                         fontSize: 14,
@@ -811,7 +803,10 @@ class _CreditCardTile extends StatelessWidget {
             borderRadius: BorderRadius.circular(4),
             child: LinearProgressIndicator(
               value: utilPct,
-              backgroundColor: Colors.grey.withValues(alpha: 0.15),
+              backgroundColor: Theme.of(context)
+                  .colorScheme
+                  .onSurface
+                  .withValues(alpha: 0.1),
               valueColor: AlwaysStoppedAnimation<Color>(utilColor),
               minHeight: 4,
             ),

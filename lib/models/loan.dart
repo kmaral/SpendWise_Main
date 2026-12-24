@@ -214,6 +214,8 @@ class Loan {
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? DateTime.now(),
       paymentHistory: paymentHistory ?? this.paymentHistory,
+      profileId: profileId,
+      groupId: groupId,
     );
   }
 }

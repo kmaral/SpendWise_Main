@@ -63,11 +63,42 @@ class DataManager {
       }
     }
 
-    // final prefs = await SharedPreferences.getInstance();
-    // await prefs.setString(
-    //   'transactions',
-    //   json.encode(transactions.map((e) => e.toJson()).toList()),
-    // );
+    final transactions = await getTransactions();
+    final index = transactions.indexWhere((t) => t.id == transaction.id);
+    if (index == -1) {
+      transactions.add(transaction);
+    } else {
+      transactions[index] = transaction;
+    }
+    await saveTransactions(transactions);
+  }
+
+  /// Whether data currently lives in Firestore (which needs a connection to
+  /// confirm writes) rather than on this device.
+  static bool get usesFirebase => _useFirebase;
+
+  /// Adds [transactions], leaving existing ones untouched.
+  static Future<void> addTransactions(List<Transaction> transactions) async {
+    if (_useFirebase) {
+      // Firestore allows at most 500 writes per batch.
+      for (var i = 0; i < transactions.length; i += 400) {
+        await FirebaseService.saveTransactions(
+          transactions.skip(i).take(400).toList(),
+        );
+      }
+      return;
+    }
+    await saveTransactions([...await getTransactions(), ...transactions]);
+  }
+
+  /// Saves changes to existing [transactions]. Ones deleted meanwhile from
+  /// local storage stay deleted.
+  static Future<void> updateTransactions(List<Transaction> transactions) async {
+    if (_useFirebase) return addTransactions(transactions);
+    final byId = {for (final t in transactions) t.id: t};
+    await saveTransactions([
+      for (final t in await getTransactions()) byId[t.id] ?? t,
+    ]);
   }
 
   static Future<void> deleteTransaction(String id) async {
@@ -80,6 +111,10 @@ class DataManager {
         _useFirebase = false;
       }
     }
+
+    final transactions = await getTransactions();
+    transactions.removeWhere((t) => t.id == id);
+    await saveTransactions(transactions);
   }
 
   static Stream<List<Transaction>>? watchTransactions() {
@@ -123,6 +158,12 @@ class DataManager {
     return (json.decode(data) as List)
         .map((e) => Category.fromJson(e))
         .toList();
+  }
+
+  /// Saves one new category without rewriting the others.
+  static Future<void> addCategory(Category category) async {
+    if (_useFirebase) return FirebaseService.saveCategory(category);
+    await saveCategories([...await getCategories(), category]);
   }
 
   static Future<void> deleteCategory(String id) async {

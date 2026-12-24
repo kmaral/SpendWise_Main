@@ -44,12 +44,12 @@ class _DashboardSkeletonState extends State<DashboardSkeleton>
           children: [
             _financialCardRow(context, sv, [
               _CardData('Account Balance', Icons.account_balance_wallet, const Color(0xFF3B82F6)),
-              _CardData('Net Worth', Icons.trending_up, const Color(0xFF10B981)),
+              _CardData('Net Worth', Icons.trending_up, const Color(0xFF16A34A)),
             ]),
             const SizedBox(height: 12),
             _financialCardRow(context, sv, [
-              _CardData('Total Assets', Icons.savings, const Color(0xFF10B981)),
-              _CardData('Total Liabilities', Icons.warning_rounded, const Color(0xFFEF4444)),
+              _CardData('Total Assets', Icons.savings, const Color(0xFF16A34A)),
+              _CardData('Total Liabilities', Icons.warning_rounded, const Color(0xFFE11D48)),
             ]),
             const SizedBox(height: 12),
             _financialCardRow(context, sv, [
@@ -59,7 +59,7 @@ class _DashboardSkeletonState extends State<DashboardSkeleton>
             const SizedBox(height: 12),
             _financialCardRow(context, sv, [
               _CardData('UPI Transactions', Icons.qr_code_scanner, const Color(0xFF8B5CF6)),
-              _CardData('UPI Net', Icons.account_balance_wallet_outlined, const Color(0xFF10B981)),
+              _CardData('UPI Net', Icons.account_balance_wallet_outlined, const Color(0xFF16A34A)),
             ]),
             const SizedBox(height: 16),
             _monthlySummaryCard(context, monthName, sv),
@@ -171,8 +171,8 @@ class _DashboardSkeletonState extends State<DashboardSkeleton>
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceAround,
               children: [
-                _monthStatSkeleton(context, 'Income', const Color(0xFF10B981), sv),
-                _monthStatSkeleton(context, 'Expense', const Color(0xFFEF4444), sv),
+                _monthStatSkeleton(context, 'Income', const Color(0xFF16A34A), sv),
+                _monthStatSkeleton(context, 'Expense', const Color(0xFFE11D48), sv),
                 _monthStatSkeleton(context, 'Balance', const Color(0xFF3B82F6), sv),
               ],
             ),
@@ -217,7 +217,7 @@ class _DashboardSkeletonState extends State<DashboardSkeleton>
                   padding: const EdgeInsets.all(8),
                   decoration: BoxDecoration(
                     gradient: const LinearGradient(
-                      colors: [Color(0xFFEF4444), Color(0xFFDC2626)],
+                      colors: [Color(0xFFE11D48), Color(0xFFDC2626)],
                     ),
                     borderRadius: BorderRadius.circular(12),
                   ),
@@ -401,11 +401,11 @@ class _DashboardSkeletonState extends State<DashboardSkeleton>
             Row(
               children: [
                 Expanded(
-                  child: _upiStatSkeleton(context, 'Income', const Color(0xFF10B981), sv),
+                  child: _upiStatSkeleton(context, 'Income', const Color(0xFF16A34A), sv),
                 ),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: _upiStatSkeleton(context, 'Expense', const Color(0xFFEF4444), sv),
+                  child: _upiStatSkeleton(context, 'Expense', const Color(0xFFE11D48), sv),
                 ),
                 const SizedBox(width: 8),
                 Expanded(

@@ -4,7 +4,16 @@ import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../models/models.dart';
+import '../../theme/app_colors.dart';
+import '../../widgets/gradient_hero_card.dart';
+import '../../widgets/period_navigator.dart';
 import 'net_worth_screen.dart';
+import '../../utils/money_format.dart';
+import '../../utils/online_orders.dart';
+import '../../utils/period.dart';
+import '../../utils/uncategorized.dart';
+import '../categories/uncategorized_screen.dart';
+import '../online/online_orders_screen.dart';
 
 // ─── Widget config ────────────────────────────────────────────────────────────
 
@@ -21,16 +30,29 @@ class _WCfg {
 }
 
 List<_WCfg> _defaultCfg() => [
-      _WCfg('monthly_summary', 'Monthly Summary', Icons.calendar_today_outlined),
-      _WCfg('account_balance', 'Account Balance & Net Worth', Icons.account_balance_wallet),
-      _WCfg('assets_liabilities', 'Assets & Liabilities', Icons.savings),
-      _WCfg('investments', 'Investments', Icons.show_chart),
-      _WCfg('loans_cards', 'Loans & Credit Cards', Icons.credit_card),
-      _WCfg('upi_summary', 'UPI Summary', Icons.qr_code_scanner),
-      _WCfg('spending_by_category', 'Spending by Category', Icons.pie_chart_rounded),
-      _WCfg('budget_overview', 'Budget Overview', Icons.track_changes),
-      _WCfg('upi_breakdown', 'UPI Breakdown', Icons.account_balance_wallet_outlined),
-    ];
+  _WCfg('monthly_summary', 'Income & Expense', Icons.calendar_today_outlined),
+  _WCfg(
+    'account_balance',
+    'Account Balance & Net Worth',
+    Icons.account_balance_wallet,
+  ),
+  _WCfg('assets_liabilities', 'Assets & Liabilities', Icons.savings),
+  _WCfg('investments', 'Investments', Icons.show_chart),
+  _WCfg('loans_cards', 'Loans & Credit Cards', Icons.credit_card),
+  _WCfg('upi_summary', 'UPI Summary', Icons.qr_code_scanner),
+  _WCfg('online_orders', 'Online Orders', Icons.shopping_bag_outlined),
+  _WCfg(
+    'spending_by_category',
+    'Spending by Category',
+    Icons.pie_chart_rounded,
+  ),
+  _WCfg('budget_overview', 'Budget Overview', Icons.track_changes),
+  _WCfg(
+    'upi_breakdown',
+    'UPI Breakdown',
+    Icons.account_balance_wallet_outlined,
+  ),
+];
 
 const _kDashPrefs = 'dashboard_widget_order';
 
@@ -46,6 +68,9 @@ class DashboardScreen extends StatefulWidget {
   final List<Investment> investments;
   final String currency;
 
+  /// Called after a page opened from here may have changed transactions.
+  final VoidCallback? onChanged;
+
   const DashboardScreen({
     super.key,
     required this.transactions,
@@ -56,13 +81,14 @@ class DashboardScreen extends StatefulWidget {
     required this.accounts,
     required this.investments,
     required this.currency,
+    this.onChanged,
   });
 
   @override
   State<DashboardScreen> createState() => _DashboardScreenState();
 }
 
-class _DashboardScreenState extends State<DashboardScreen> {
+class _DashboardScreenState extends State<DashboardScreen> with PeriodPage {
   List<_WCfg> _widgets = _defaultCfg();
 
   @override
@@ -107,9 +133,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final now = DateTime.now();
     final monthTrans = widget.transactions
-        .where((t) => t.date.year == now.year && t.date.month == now.month)
+        .where((t) => period.contains(t.date))
         .toList();
 
     final income = monthTrans
@@ -119,22 +144,26 @@ class _DashboardScreenState extends State<DashboardScreen> {
         .where((t) => t.type == 'expense')
         .fold(0.0, (sum, t) => sum + t.amount);
 
+    // Tags don't count here: every expense belongs to one category.
     final categorySpending = <String, double>{};
     final categoryTransactionCount = <String, int>{};
     for (var t in monthTrans.where((t) => t.type == 'expense')) {
-      categorySpending[t.category] = (categorySpending[t.category] ?? 0) + t.amount;
-      categoryTransactionCount[t.category] =
-          (categoryTransactionCount[t.category] ?? 0) + 1;
+      final c = t.category.isEmpty ? kUncategorized : t.category;
+      categorySpending[c] = (categorySpending[c] ?? 0) + t.amount;
+      categoryTransactionCount[c] = (categoryTransactionCount[c] ?? 0) + 1;
     }
     final sortedCategories = categorySpending.entries.toList()
       ..sort((a, b) => b.value.compareTo(a.value));
 
-    final upiPaymentMethods =
-        widget.paymentMethods.where((m) => m.type == 'upi').toList();
+    final upiPaymentMethods = widget.paymentMethods
+        .where((m) => m.type == 'upi')
+        .toList();
     final upiTransactionsMonth = monthTrans
-        .where((t) =>
-            t.paymentMethodId != null &&
-            upiPaymentMethods.any((m) => m.id == t.paymentMethodId))
+        .where(
+          (t) =>
+              t.paymentMethodId != null &&
+              upiPaymentMethods.any((m) => m.id == t.paymentMethodId),
+        )
         .toList();
     final upiIncomeMonth = upiTransactionsMonth
         .where((t) => t.type == 'income')
@@ -144,9 +173,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
         .fold(0.0, (s, t) => s + t.amount);
 
     final upiTransactionsAll = widget.transactions
-        .where((t) =>
-            t.paymentMethodId != null &&
-            upiPaymentMethods.any((m) => m.id == t.paymentMethodId))
+        .where(
+          (t) =>
+              t.paymentMethodId != null &&
+              upiPaymentMethods.any((m) => m.id == t.paymentMethodId),
+        )
         .toList();
     final upiIncomeAll = upiTransactionsAll
         .where((t) => t.type == 'income')
@@ -161,12 +192,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
         (m) => m.id == t.paymentMethodId,
         orElse: () => PaymentMethod(id: '', name: 'Unknown', type: 'upi'),
       );
-      upiBreakdown.putIfAbsent(method.name, () => {
-        'income': 0.0,
-        'expense': 0.0,
-        'count': 0,
-        'upiId': method.upiId,
-      });
+      upiBreakdown.putIfAbsent(
+        method.name,
+        () => {
+          'income': 0.0,
+          'expense': 0.0,
+          'count': 0,
+          'upiId': method.upiId,
+        },
+      );
       if (t.type == 'income') {
         upiBreakdown[method.name]!['income'] =
             (upiBreakdown[method.name]!['income'] as double) + t.amount;
@@ -178,51 +212,92 @@ class _DashboardScreenState extends State<DashboardScreen> {
           (upiBreakdown[method.name]!['count'] as int) + 1;
     }
 
-    final activeCreditCards =
-        widget.creditCards.where((c) => c.isActive).toList();
-    final totalCreditLimit =
-        activeCreditCards.fold(0.0, (s, c) => s + c.creditLimit);
-    final totalCreditUsed =
-        activeCreditCards.fold(0.0, (s, c) => s + c.outstandingAmount);
-    final activeLoans =
-        widget.loans.where((l) => l.status == 'active').toList();
-    final totalLoanAmount =
-        activeLoans.fold(0.0, (s, l) => s + l.remainingAmount);
-    final totalAccountBalance =
-        widget.accounts.fold(0.0, (s, a) => s + a.balance);
-    final totalInvestmentValue =
-        widget.investments.fold(0.0, (s, i) => s + i.currentValue);
+    final activeCreditCards = widget.creditCards
+        .where((c) => c.isActive)
+        .toList();
+    final totalCreditLimit = activeCreditCards.fold(
+      0.0,
+      (s, c) => s + c.creditLimit,
+    );
+    final totalCreditUsed = activeCreditCards.fold(
+      0.0,
+      (s, c) => s + c.outstandingAmount,
+    );
+    final activeLoans = widget.loans
+        .where((l) => l.status == 'active')
+        .toList();
+    final totalLoanAmount = activeLoans.fold(
+      0.0,
+      (s, l) => s + l.remainingAmount,
+    );
+    final totalAccountBalance = widget.accounts.fold(
+      0.0,
+      (s, a) => s + a.balance,
+    );
+    final totalInvestmentValue = widget.investments.fold(
+      0.0,
+      (s, i) => s + i.currentValue,
+    );
     final totalAssets = totalAccountBalance + totalInvestmentValue;
     final totalLiabilities = totalLoanAmount + totalCreditUsed;
 
     Widget widgetFor(String id) {
       switch (id) {
         case 'monthly_summary':
-          return _buildMonthlySummary(context, now, income, expense);
+          return _buildMonthlySummary(context, income, expense);
         case 'account_balance':
           return _buildAccountBalanceRow(
-              context, totalAccountBalance, totalAssets, totalLiabilities);
+            context,
+            totalAccountBalance,
+            totalAssets,
+            totalLiabilities,
+          );
         case 'assets_liabilities':
           return _buildAssetsLiabilitiesRow(
-              context, totalAssets, totalLiabilities);
+            context,
+            totalAssets,
+            totalLiabilities,
+          );
         case 'loans_cards':
-          return _buildLoansCardsRow(context, totalLoanAmount, activeLoans,
-              totalCreditUsed, activeCreditCards, totalCreditLimit);
+          return _buildLoansCardsRow(
+            context,
+            totalLoanAmount,
+            activeLoans,
+            totalCreditUsed,
+            activeCreditCards,
+            totalCreditLimit,
+          );
         case 'upi_summary':
           return _buildUpiSummaryRow(
-              context, upiIncomeAll, upiExpenseAll, upiTransactionsAll);
+            context,
+            upiIncomeAll,
+            upiExpenseAll,
+            upiTransactionsAll,
+          );
         case 'spending_by_category':
-          return _buildSpendingByCategory(context, sortedCategories, expense,
-              categoryTransactionCount, monthTrans);
+          return _buildSpendingByCategory(
+            context,
+            sortedCategories,
+            expense,
+            categoryTransactionCount,
+            monthTrans,
+          );
         case 'budget_overview':
-          return _buildBudgetOverview(context, categorySpending);
+          return _buildBudgetOverview(context);
+        case 'online_orders':
+          return _buildOnlineOrders(context);
         case 'investments':
           if (widget.investments.isEmpty) return const SizedBox.shrink();
           return _buildInvestmentsWidget(context, widget.investments);
         case 'upi_breakdown':
           if (upiTransactionsMonth.isEmpty) return const SizedBox.shrink();
-          return _buildUpiBreakdown(context, upiIncomeMonth, upiExpenseMonth,
-              upiTransactionsMonth, upiBreakdown);
+          return _buildUpiBreakdown(
+            context,
+            upiIncomeMonth,
+            upiExpenseMonth,
+            upiTransactionsMonth,
+            upiBreakdown,
+          );
         default:
           return const SizedBox.shrink();
       }
@@ -230,46 +305,42 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
     final visible = _widgets.where((w) => w.visible).toList();
 
-    return RepaintBoundary(
-      child: CustomScrollView(
-        slivers: [
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  FilledButton.tonalIcon(
-                    onPressed: () => _openCustomize(context),
-                    icon: const Icon(Icons.dashboard_customize, size: 16),
-                    label: const Text('Customize'),
-                    style: FilledButton.styleFrom(
-                      minimumSize: Size.zero,
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 6),
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      textStyle: const TextStyle(fontSize: 13),
+    // The period navigator sits outside the scroll view so it stays reachable
+    // while looking at period-based widgets further down the page.
+    return Column(
+      children: [
+        PeriodNavigator(
+          selected: period,
+          onChanged: setPeriod,
+          trailing: IconButton.filledTonal(
+            tooltip: 'Customize dashboard',
+            onPressed: () => _openCustomize(context),
+            icon: const Icon(Icons.dashboard_customize, size: 18),
+          ),
+        ),
+        Expanded(
+          child: RepaintBoundary(
+            child: CustomScrollView(
+              slivers: [
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                  sliver: SliverList(
+                    delegate: SliverChildBuilderDelegate(
+                      (context, i) => Padding(
+                        padding: EdgeInsets.only(
+                          bottom: i < visible.length - 1 ? 16 : 0,
+                        ),
+                        child: widgetFor(visible[i].id),
+                      ),
+                      childCount: visible.length,
                     ),
                   ),
-                ],
-              ),
-            ),
-          ),
-          SliverPadding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-            sliver: SliverList(
-              delegate: SliverChildBuilderDelegate(
-                (context, i) => Padding(
-                  padding: EdgeInsets.only(
-                      bottom: i < visible.length - 1 ? 16 : 0),
-                  child: widgetFor(visible[i].id),
                 ),
-                childCount: visible.length,
-              ),
+              ],
             ),
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 
@@ -291,168 +362,219 @@ class _DashboardScreenState extends State<DashboardScreen> {
   // ── widget builders ─────────────────────────────────────────────────────────
 
   Widget _buildMonthlySummary(
-      BuildContext context, DateTime now, double income, double expense) {
-    return Card(
-      elevation: 0,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-      child: Container(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            colors: [
-              Theme.of(context).colorScheme.primaryContainer,
-              Theme.of(context).colorScheme.secondaryContainer,
+    BuildContext context,
+    double income,
+    double expense,
+  ) {
+    final balance = income - expense;
+    return GradientHeroCard(
+      label: period.label.toUpperCase(),
+      icon: Icons.calendar_today_outlined,
+      amount: FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: Alignment.centerLeft,
+        child: Text(
+          '${balance >= 0 ? '' : '-'}${formatMoney(balance.abs(), widget.currency)}',
+        ),
+      ),
+      footer: [
+        Expanded(
+          child: _buildHeroStat(Icons.arrow_downward_rounded, 'Income', income),
+        ),
+        Container(
+          width: 1,
+          height: 30,
+          color: Colors.white.withValues(alpha: 0.2),
+        ),
+        Expanded(
+          child: _buildHeroStat(Icons.arrow_upward_rounded, 'Expense', expense),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildHeroStat(IconData icon, String label, double amount) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 12, color: Colors.white.withValues(alpha: 0.8)),
+              const SizedBox(width: 4),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.white.withValues(alpha: 0.8),
+                ),
+              ),
             ],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
           ),
-          borderRadius: BorderRadius.circular(20),
-        ),
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          children: [
-            Text(
-              DateFormat('MMMM yyyy').format(now),
-              style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.bold,
-                  ),
+          const SizedBox(height: 4),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              formatMoney(amount, widget.currency, decimals: 0),
+              style: const TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w800,
+                color: Colors.white,
+              ),
             ),
-            const SizedBox(height: 20),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceAround,
-              children: [
-                _buildStat('Income', income, const Color(0xFF10B981), context),
-                _buildStat('Expense', expense, const Color(0xFFEF4444), context),
-                _buildStat(
-                    'Balance', income - expense, const Color(0xFF3B82F6), context),
-              ],
-            ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
 
-  Widget _buildAccountBalanceRow(BuildContext context, double balance,
-      double assets, double liabilities) {
-    return Row(
-      children: [
-        Expanded(
-          child: _buildFinancialCard(
-            context,
-            'Account Balance',
-            balance,
-            Icons.account_balance_wallet,
-            const Color(0xFF3B82F6),
-            widget.currency,
-            subtitle: '${widget.accounts.length} accounts',
+  Widget _buildAccountBalanceRow(
+    BuildContext context,
+    double balance,
+    double assets,
+    double liabilities,
+  ) {
+    return IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(
+            child: _buildFinancialCard(
+              context,
+              'Account Balance',
+              balance,
+              Icons.account_balance_wallet,
+              const Color(0xFF3B82F6),
+              widget.currency,
+              subtitle:
+                  '${widget.accounts.length} account${widget.accounts.length == 1 ? '' : 's'}',
+            ),
           ),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: _buildFinancialCard(
-            context,
-            'Net Worth',
-            assets - liabilities,
-            Icons.trending_up,
-            assets - liabilities >= 0
-                ? const Color(0xFF10B981)
-                : const Color(0xFFEF4444),
-            widget.currency,
+          const SizedBox(width: 12),
+          Expanded(
+            child: _buildFinancialCard(
+              context,
+              'Net Worth',
+              assets - liabilities,
+              Icons.trending_up,
+              assets - liabilities >= 0
+                  ? AppColors.income(context)
+                  : AppColors.expense(context),
+              widget.currency,
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 
   Widget _buildAssetsLiabilitiesRow(
-      BuildContext context, double assets, double liabilities) {
+    BuildContext context,
+    double assets,
+    double liabilities,
+  ) {
     void openNetWorth() => Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (_) => NetWorthScreen(
-              accounts: widget.accounts,
-              investments: widget.investments,
-              loans: widget.loans,
-              creditCards: widget.creditCards,
-              currency: widget.currency,
-            ),
-          ),
-        );
+      context,
+      MaterialPageRoute(
+        builder: (_) => NetWorthScreen(
+          accounts: widget.accounts,
+          investments: widget.investments,
+          loans: widget.loans,
+          creditCards: widget.creditCards,
+          currency: widget.currency,
+        ),
+      ),
+    );
 
-    return Row(
-      children: [
-        Expanded(
-          child: GestureDetector(
-            onTap: openNetWorth,
-            child: _buildFinancialCard(
-              context,
-              'Total Assets',
-              assets,
-              Icons.savings,
-              const Color(0xFF10B981),
-              widget.currency,
-              subtitle: 'Tap for details',
+    return IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(
+            child: GestureDetector(
+              onTap: openNetWorth,
+              child: _buildFinancialCard(
+                context,
+                'Total Assets',
+                assets,
+                Icons.savings,
+                AppColors.income(context),
+                widget.currency,
+                subtitle: 'Tap for details',
+              ),
             ),
           ),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: GestureDetector(
-            onTap: openNetWorth,
-            child: _buildFinancialCard(
-              context,
-              'Total Liabilities',
-              liabilities,
-              Icons.warning_rounded,
-              const Color(0xFFEF4444),
-              widget.currency,
-              subtitle: 'Tap for details',
+          const SizedBox(width: 12),
+          Expanded(
+            child: GestureDetector(
+              onTap: openNetWorth,
+              child: _buildFinancialCard(
+                context,
+                'Total Liabilities',
+                liabilities,
+                Icons.warning_rounded,
+                AppColors.expense(context),
+                widget.currency,
+                subtitle: 'Tap for details',
+              ),
             ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 
   Widget _buildLoansCardsRow(
-      BuildContext context,
-      double loanAmount,
-      List<Loan> activeLoans,
-      double creditUsed,
-      List<CreditCard> activeCards,
-      double creditLimit) {
-    return Row(
-      children: [
-        Expanded(
-          child: _buildFinancialCard(
-            context,
-            'Active Loans',
-            loanAmount,
-            Icons.request_quote,
-            const Color(0xFFF59E0B),
-            widget.currency,
-            subtitle: '${activeLoans.length} loans',
+    BuildContext context,
+    double loanAmount,
+    List<Loan> activeLoans,
+    double creditUsed,
+    List<CreditCard> activeCards,
+    double creditLimit,
+  ) {
+    return IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(
+            child: _buildFinancialCard(
+              context,
+              'Active Loans',
+              loanAmount,
+              Icons.request_quote,
+              AppColors.warning(context),
+              widget.currency,
+              subtitle:
+                  '${activeLoans.length} loan${activeLoans.length == 1 ? '' : 's'}',
+            ),
           ),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: _buildFinancialCard(
-            context,
-            'Credit Cards',
-            creditUsed,
-            Icons.credit_card,
-            const Color(0xFF9C27B0),
-            widget.currency,
-            subtitle: '${activeCards.length} cards',
-            secondaryAmount: creditLimit,
+          const SizedBox(width: 12),
+          Expanded(
+            child: _buildFinancialCard(
+              context,
+              'Credit Cards',
+              creditUsed,
+              Icons.credit_card,
+              const Color(0xFF9C27B0),
+              widget.currency,
+              subtitle: '${activeCards.length} cards',
+              secondaryAmount: creditLimit,
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 
-  Widget _buildUpiSummaryRow(BuildContext context, double upiIncomeAll,
-      double upiExpenseAll, List<Transaction> upiTransactionsAll) {
+  Widget _buildUpiSummaryRow(
+    BuildContext context,
+    double upiIncomeAll,
+    double upiExpenseAll,
+    List<Transaction> upiTransactionsAll,
+  ) {
     return Row(
       children: [
         Expanded(
@@ -474,11 +596,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
             upiIncomeAll - upiExpenseAll,
             Icons.account_balance_wallet_outlined,
             upiIncomeAll - upiExpenseAll >= 0
-                ? const Color(0xFF10B981)
-                : const Color(0xFFEF4444),
+                ? AppColors.income(context)
+                : AppColors.expense(context),
             widget.currency,
             subtitle:
-                '↑${widget.currency}${upiIncomeAll.toStringAsFixed(0)} ↓${widget.currency}${upiExpenseAll.toStringAsFixed(0)}',
+                '↑${formatMoney(upiIncomeAll, widget.currency, decimals: 0)} ↓${formatMoney(upiExpenseAll, widget.currency, decimals: 0)}',
           ),
         ),
       ],
@@ -486,11 +608,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Widget _buildSpendingByCategory(
-      BuildContext context,
-      List<MapEntry<String, double>> sortedCategories,
-      double expense,
-      Map<String, int> categoryTransactionCount,
-      List<Transaction> monthTrans) {
+    BuildContext context,
+    List<MapEntry<String, double>> sortedCategories,
+    double expense,
+    Map<String, int> categoryTransactionCount,
+    List<Transaction> monthTrans,
+  ) {
     return Card(
       elevation: 0,
       shape: RoundedRectangleBorder(
@@ -509,13 +632,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 Container(
                   padding: const EdgeInsets.all(8),
                   decoration: BoxDecoration(
-                    gradient: const LinearGradient(
-                      colors: [Color(0xFFEF4444), Color(0xFFDC2626)],
+                    gradient: LinearGradient(
+                      colors: [
+                        AppColors.expense(context),
+                        AppColors.expense(context).withValues(alpha: 0.8),
+                      ],
                     ),
                     borderRadius: BorderRadius.circular(12),
                   ),
-                  child: const Icon(Icons.pie_chart_rounded,
-                      color: Colors.white, size: 20),
+                  child: const Icon(
+                    Icons.pie_chart_rounded,
+                    color: Colors.white,
+                    size: 20,
+                  ),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -524,31 +653,36 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     children: [
                       Text(
                         'Spending by Category',
-                        style: Theme.of(context)
-                            .textTheme
-                            .titleMedium
+                        style: Theme.of(context).textTheme.titleMedium
                             ?.copyWith(fontWeight: FontWeight.bold),
                       ),
                       Text(
-                        '${sortedCategories.length} categories',
-                        style: TextStyle(fontSize: 12, color: Colors.grey[600]),
+                        '${period.label} • ${sortedCategories.length} ${sortedCategories.length == 1 ? 'category' : 'categories'}',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: Theme.of(
+                            context,
+                          ).colorScheme.onSurface.withValues(alpha: 0.6),
+                        ),
                       ),
                     ],
                   ),
                 ),
                 Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 6,
+                  ),
                   decoration: BoxDecoration(
-                    color: const Color(0xFFEF4444).withValues(alpha: 0.1),
+                    color: AppColors.expense(context).withValues(alpha: 0.1),
                     borderRadius: BorderRadius.circular(12),
                   ),
                   child: Text(
-                    '${widget.currency}${expense.toStringAsFixed(0)}',
-                    style: const TextStyle(
+                    formatMoney(expense, widget.currency, decimals: 0),
+                    style: TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.bold,
-                      color: Color(0xFFEF4444),
+                      color: AppColors.expense(context),
                     ),
                   ),
                 ),
@@ -561,11 +695,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   padding: const EdgeInsets.all(20),
                   child: Column(
                     children: [
-                      Icon(Icons.shopping_cart_outlined,
-                          size: 48, color: Colors.grey[400]),
+                      Icon(
+                        Icons.shopping_cart_outlined,
+                        size: 48,
+                        color: Theme.of(
+                          context,
+                        ).colorScheme.onSurface.withValues(alpha: 0.4),
+                      ),
                       const SizedBox(height: 8),
-                      Text('No expenses this month',
-                          style: TextStyle(color: Colors.grey[600])),
+                      Text(
+                        'No expenses ${period.inWords}',
+                        style: TextStyle(
+                          color: Theme.of(
+                            context,
+                          ).colorScheme.onSurface.withValues(alpha: 0.6),
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -586,11 +731,25 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 final pct = expense > 0 ? (e.value / expense * 100) : 0;
                 final txnCount = categoryTransactionCount[e.key] ?? 0;
                 final categoryTransactions = monthTrans
-                    .where((t) => t.category == e.key && t.type == 'expense')
+                    .where(
+                      (t) =>
+                          t.category == e.key && t.type == 'expense',
+                    )
                     .toList();
 
                 return InkWell(
-                  onTap: () {
+                  onTap: () async {
+                    if (e.key == kUncategorized) {
+                      await Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) =>
+                              UncategorizedScreen(currency: widget.currency),
+                        ),
+                      );
+                      widget.onChanged?.call();
+                      return;
+                    }
                     Navigator.push(
                       context,
                       MaterialPageRoute(
@@ -599,6 +758,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           transactions: categoryTransactions,
                           category: cat,
                           currency: widget.currency,
+                          periodLabel: period.label,
                         ),
                       ),
                     );
@@ -611,7 +771,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       color: cat.colorData.withValues(alpha: 0.05),
                       borderRadius: BorderRadius.circular(16),
                       border: Border.all(
-                          color: cat.colorData.withValues(alpha: 0.2), width: 1),
+                        color: cat.colorData.withValues(alpha: 0.2),
+                        width: 1,
+                      ),
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -624,22 +786,33 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                 color: cat.colorData.withValues(alpha: 0.2),
                                 borderRadius: BorderRadius.circular(10),
                               ),
-                              child: Icon(cat.iconData,
-                                  color: cat.colorData, size: 20),
+                              child: Icon(
+                                cat.iconData,
+                                color: cat.colorData,
+                                size: 20,
+                              ),
                             ),
                             const SizedBox(width: 12),
                             Expanded(
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text(cat.name,
-                                      style: const TextStyle(
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 15)),
+                                  Text(
+                                    cat.name,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 15,
+                                    ),
+                                  ),
                                   Text(
                                     '$txnCount transaction${txnCount != 1 ? 's' : ''}',
                                     style: TextStyle(
-                                        fontSize: 11, color: Colors.grey[600]),
+                                      fontSize: 11,
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .onSurface
+                                          .withValues(alpha: 0.6),
+                                    ),
                                   ),
                                 ],
                               ),
@@ -648,15 +821,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
                               crossAxisAlignment: CrossAxisAlignment.end,
                               children: [
                                 Text(
-                                  '${widget.currency}${e.value.toStringAsFixed(0)}',
+                                  formatMoney(
+                                    e.value,
+                                    widget.currency,
+                                    decimals: 0,
+                                  ),
                                   style: TextStyle(
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 16,
-                                      color: cat.colorData),
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 16,
+                                    color: cat.colorData,
+                                  ),
                                 ),
                                 Container(
                                   padding: const EdgeInsets.symmetric(
-                                      horizontal: 6, vertical: 2),
+                                    horizontal: 6,
+                                    vertical: 2,
+                                  ),
                                   decoration: BoxDecoration(
                                     color: cat.colorData.withValues(alpha: 0.2),
                                     borderRadius: BorderRadius.circular(8),
@@ -664,9 +844,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                   child: Text(
                                     '${pct.toStringAsFixed(1)}%',
                                     style: TextStyle(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.bold,
-                                        color: cat.colorData),
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.bold,
+                                      color: cat.colorData,
+                                    ),
                                   ),
                                 ),
                               ],
@@ -678,9 +859,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           borderRadius: BorderRadius.circular(8),
                           child: LinearProgressIndicator(
                             value: pct / 100,
-                            backgroundColor: cat.colorData.withValues(alpha: 0.1),
+                            backgroundColor: cat.colorData.withValues(
+                              alpha: 0.1,
+                            ),
                             valueColor: AlwaysStoppedAnimation<Color>(
-                                cat.colorData),
+                              cat.colorData,
+                            ),
                             minHeight: 8,
                           ),
                         ),
@@ -695,10 +879,127 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  Widget _buildBudgetOverview(
-      BuildContext context, Map<String, double> categorySpending) {
-    final budgeted =
-        widget.categories.where((c) => c.budgetLimit != null).toList();
+  Widget _buildOnlineOrders(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final data = OnlineSpending.during(widget.transactions, period);
+    return Card(
+      elevation: 0,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: BorderSide(color: cs.outline.withValues(alpha: 0.2)),
+      ),
+      child: InkWell(
+        onTap: () async {
+          await Navigator.push(
+            context,
+            MaterialPageRoute<void>(
+              builder: (_) => OnlineOrdersScreen(currency: widget.currency),
+            ),
+          );
+          widget.onChanged?.call();
+        },
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: cs.primary.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Icon(
+                      Icons.shopping_bag_outlined,
+                      color: cs.primary,
+                      size: 20,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Online Orders',
+                          style: Theme.of(context).textTheme.titleMedium
+                              ?.copyWith(fontWeight: FontWeight.bold),
+                        ),
+                        Text(
+                          data.orders == 0
+                              ? 'No orders ${period.inWords}'
+                              : '${period.label} • ${data.orders} order${data.orders == 1 ? '' : 's'}',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: cs.onSurface.withValues(alpha: 0.6),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (data.orders > 0)
+                    Text(
+                      formatMoney(data.spent, widget.currency, decimals: 0),
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  Icon(
+                    Icons.chevron_right,
+                    color: cs.onSurface.withValues(alpha: 0.5),
+                  ),
+                ],
+              ),
+              if (data.orders > 0) const SizedBox(height: 8),
+              for (final s in data.stores.where((s) => s.orders > 0).take(3))
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Row(
+                    children: [
+                      Icon(
+                        s.store.kind.icon,
+                        size: 16,
+                        color: cs.onSurface.withValues(alpha: 0.6),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          s.store.name,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      Text(
+                        formatMoney(s.spent, widget.currency, decimals: 0),
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Budgets are per month, so a day or week shows how its whole month is
+  /// doing and a year is measured against twelve budgets.
+  Widget _buildBudgetOverview(BuildContext context) {
+    final yearly = period.unit == PeriodUnit.year;
+    final budgetPeriod = yearly ? period : period.withUnit(PeriodUnit.month);
+    final categorySpending = <String, double>{};
+    for (final t in widget.transactions) {
+      if (t.type != 'expense' || !budgetPeriod.contains(t.date)) continue;
+      categorySpending[t.category] =
+          (categorySpending[t.category] ?? 0) + t.amount;
+    }
+    final budgeted = widget.categories
+        .where((c) => c.budgetLimit != null)
+        .toList();
     if (budgeted.isEmpty) return const SizedBox.shrink();
     return Card(
       elevation: 0,
@@ -715,15 +1016,25 @@ class _DashboardScreenState extends State<DashboardScreen> {
           children: [
             Text(
               'Budget Overview',
-              style: Theme.of(context)
-                  .textTheme
-                  .titleMedium
-                  ?.copyWith(fontWeight: FontWeight.bold),
+              style: Theme.of(
+                context,
+              ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+            ),
+            Text(
+              yearly
+                  ? '${budgetPeriod.label} • 12 monthly budgets'
+                  : budgetPeriod.label,
+              style: TextStyle(
+                fontSize: 12,
+                color: Theme.of(
+                  context,
+                ).colorScheme.onSurface.withValues(alpha: 0.6),
+              ),
             ),
             const SizedBox(height: 16),
             ...budgeted.map((cat) {
               final spent = categorySpending[cat.name] ?? 0;
-              final budget = cat.budgetLimit!;
+              final budget = cat.budgetLimit! * (yearly ? 12 : 1);
               final pct = (spent / budget * 100).clamp(0, 100);
               return Padding(
                 padding: const EdgeInsets.symmetric(vertical: 8),
@@ -735,21 +1046,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       children: [
                         Text(cat.name),
                         Text(
-                          '${widget.currency}${spent.toStringAsFixed(0)} / ${widget.currency}${budget.toStringAsFixed(0)}',
+                          '${formatMoney(spent, widget.currency, decimals: 0)} / ${formatMoney(budget, widget.currency, decimals: 0)}',
                         ),
                       ],
                     ),
                     const SizedBox(height: 4),
                     LinearProgressIndicator(
                       value: pct / 100,
-                      backgroundColor: Theme.of(context)
-                          .colorScheme
-                          .surfaceContainerHighest,
+                      backgroundColor: Theme.of(
+                        context,
+                      ).colorScheme.surfaceContainerHighest,
                       color: pct > 90
-                          ? const Color(0xFFEF4444)
+                          ? AppColors.expense(context)
                           : pct > 70
-                              ? const Color(0xFFF59E0B)
-                              : const Color(0xFF10B981),
+                          ? AppColors.warning(context)
+                          : AppColors.income(context),
                       borderRadius: BorderRadius.circular(10),
                     ),
                   ],
@@ -763,11 +1074,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Widget _buildUpiBreakdown(
-      BuildContext context,
-      double upiIncomeMonth,
-      double upiExpenseMonth,
-      List<Transaction> upiTransactionsMonth,
-      Map<String, Map<String, dynamic>> upiBreakdown) {
+    BuildContext context,
+    double upiIncomeMonth,
+    double upiExpenseMonth,
+    List<Transaction> upiTransactionsMonth,
+    Map<String, Map<String, dynamic>> upiBreakdown,
+  ) {
     return Card(
       elevation: 0,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
@@ -797,21 +1109,25 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     ),
                     borderRadius: BorderRadius.circular(12),
                   ),
-                  child: const Icon(Icons.account_balance_wallet,
-                      color: Colors.white, size: 20),
+                  child: const Icon(
+                    Icons.account_balance_wallet,
+                    color: Colors.white,
+                    size: 20,
+                  ),
                 ),
                 const SizedBox(width: 12),
                 Text(
                   'UPI Breakdown',
-                  style: Theme.of(context)
-                      .textTheme
-                      .titleMedium
-                      ?.copyWith(fontWeight: FontWeight.bold),
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
                 const Spacer(),
                 Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
                   decoration: BoxDecoration(
                     color: const Color(0xFF8B5CF6).withValues(alpha: 0.2),
                     borderRadius: BorderRadius.circular(12),
@@ -831,16 +1147,31 @@ class _DashboardScreenState extends State<DashboardScreen> {
             Row(
               children: [
                 Expanded(
-                    child: _buildUpiStat(
-                        'Income', upiIncomeMonth, const Color(0xFF10B981), context)),
+                  child: _buildUpiStat(
+                    'Income',
+                    upiIncomeMonth,
+                    AppColors.income(context),
+                    context,
+                  ),
+                ),
                 const SizedBox(width: 8),
                 Expanded(
-                    child: _buildUpiStat(
-                        'Expense', upiExpenseMonth, const Color(0xFFEF4444), context)),
+                  child: _buildUpiStat(
+                    'Expense',
+                    upiExpenseMonth,
+                    AppColors.expense(context),
+                    context,
+                  ),
+                ),
                 const SizedBox(width: 8),
                 Expanded(
-                    child: _buildUpiStat('Net', upiIncomeMonth - upiExpenseMonth,
-                        const Color(0xFF3B82F6), context)),
+                  child: _buildUpiStat(
+                    'Net',
+                    upiIncomeMonth - upiExpenseMonth,
+                    Theme.of(context).colorScheme.primary,
+                    context,
+                  ),
+                ),
               ],
             ),
             if (upiBreakdown.isNotEmpty) ...[
@@ -849,10 +1180,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
               const SizedBox(height: 12),
               Text(
                 'UPI Apps',
-                style: Theme.of(context)
-                    .textTheme
-                    .titleSmall
-                    ?.copyWith(fontWeight: FontWeight.bold),
+                style: Theme.of(
+                  context,
+                ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 12),
               ...upiBreakdown.entries.map((entry) {
@@ -866,50 +1196,71 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   child: Container(
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.5),
+                      color: Theme.of(
+                        context,
+                      ).colorScheme.surface.withValues(alpha: 0.5),
                       borderRadius: BorderRadius.circular(12),
                       border: Border.all(
-                          color: const Color(0xFF8B5CF6).withValues(alpha: 0.3)),
+                        color: const Color(0xFF8B5CF6).withValues(alpha: 0.3),
+                      ),
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Row(
                           children: [
-                            const Icon(Icons.qr_code,
-                                size: 16, color: Color(0xFF4CAF50)),
+                            const Icon(
+                              Icons.qr_code,
+                              size: 16,
+                              color: Color(0xFF4CAF50),
+                            ),
                             const SizedBox(width: 8),
                             Expanded(
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text(entry.key,
-                                      style: const TextStyle(
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 14),
-                                      overflow: TextOverflow.ellipsis),
+                                  Text(
+                                    entry.key,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 14,
+                                    ),
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
                                   if (upiId != null)
-                                    Text(upiId,
-                                        style: TextStyle(
-                                            fontSize: 10,
-                                            color: Colors.grey[600]),
-                                        overflow: TextOverflow.ellipsis),
+                                    Text(
+                                      upiId,
+                                      style: TextStyle(
+                                        fontSize: 10,
+                                        color: Theme.of(context)
+                                            .colorScheme
+                                            .onSurface
+                                            .withValues(alpha: 0.6),
+                                      ),
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
                                 ],
                               ),
                             ),
                             Container(
                               padding: const EdgeInsets.symmetric(
-                                  horizontal: 8, vertical: 2),
+                                horizontal: 8,
+                                vertical: 2,
+                              ),
                               decoration: BoxDecoration(
-                                color:
-                                    const Color(0xFF8B5CF6).withValues(alpha: 0.2),
+                                color: const Color(
+                                  0xFF8B5CF6,
+                                ).withValues(alpha: 0.2),
                                 borderRadius: BorderRadius.circular(8),
                               ),
-                              child: Text('$count txns',
-                                  style: const TextStyle(
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.bold,
-                                      color: Color(0xFF8B5CF6))),
+                              child: Text(
+                                '$count txns',
+                                style: const TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.bold,
+                                  color: Color(0xFF8B5CF6),
+                                ),
+                              ),
                             ),
                           ],
                         ),
@@ -917,16 +1268,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Text('Total',
-                                style: TextStyle(
-                                    fontSize: 12,
-                                    color: Colors.grey.shade600)),
                             Text(
-                              '${widget.currency}${total.toStringAsFixed(0)}',
+                              'Total',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: Theme.of(
+                                  context,
+                                ).colorScheme.onSurface.withValues(alpha: 0.6),
+                              ),
+                            ),
+                            Text(
+                              formatMoney(total, widget.currency, decimals: 0),
                               style: const TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.bold,
-                                  color: Color(0xFF8B5CF6)),
+                                fontSize: 14,
+                                fontWeight: FontWeight.bold,
+                                color: Color(0xFF8B5CF6),
+                              ),
                             ),
                           ],
                         ),
@@ -935,20 +1292,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           children: [
                             if (inc > 0)
                               Text(
-                                '↓ ${widget.currency}${inc.toStringAsFixed(0)}',
-                                style: const TextStyle(
-                                    fontSize: 11,
-                                    color: Color(0xFF10B981),
-                                    fontWeight: FontWeight.w600),
+                                '↓ ${formatMoney(inc, widget.currency, decimals: 0)}',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: AppColors.income(context),
+                                  fontWeight: FontWeight.w600,
+                                ),
                               ),
                             if (inc > 0 && exp > 0) const SizedBox(width: 12),
                             if (exp > 0)
                               Text(
-                                '↑ ${widget.currency}${exp.toStringAsFixed(0)}',
-                                style: const TextStyle(
-                                    fontSize: 11,
-                                    color: Color(0xFFEF4444),
-                                    fontWeight: FontWeight.w600),
+                                '↑ ${formatMoney(exp, widget.currency, decimals: 0)}',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: AppColors.expense(context),
+                                  fontWeight: FontWeight.w600,
+                                ),
                               ),
                           ],
                         ),
@@ -967,14 +1326,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
   // ── Investments widget ────────────────────────────────────────────────────────
 
   Widget _buildInvestmentsWidget(
-      BuildContext context, List<Investment> investments) {
-    final totalInvested =
-        investments.fold(0.0, (s, i) => s + i.investedAmount);
+    BuildContext context,
+    List<Investment> investments,
+  ) {
+    final totalInvested = investments.fold(0.0, (s, i) => s + i.investedAmount);
     final totalCurrent = investments.fold(0.0, (s, i) => s + i.currentValue);
     final gain = totalCurrent - totalInvested;
     final gainPct = totalInvested > 0 ? gain / totalInvested * 100 : 0.0;
-    final gainColor =
-        gain >= 0 ? const Color(0xFF10B981) : const Color(0xFFEF4444);
+    final gainColor = gain >= 0
+        ? AppColors.income(context)
+        : AppColors.expense(context);
 
     // Top 3 by current value
     final top = List<Investment>.from(investments)
@@ -1006,24 +1367,29 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   padding: const EdgeInsets.all(8),
                   decoration: BoxDecoration(
                     gradient: const LinearGradient(
-                        colors: [Color(0xFF6366F1), Color(0xFF8B5CF6)]),
+                      colors: [Color(0xFF6366F1), Color(0xFF8B5CF6)],
+                    ),
                     borderRadius: BorderRadius.circular(12),
                   ),
-                  child:
-                      const Icon(Icons.show_chart, color: Colors.white, size: 20),
+                  child: const Icon(
+                    Icons.show_chart,
+                    color: Colors.white,
+                    size: 20,
+                  ),
                 ),
                 const SizedBox(width: 12),
                 Text(
                   'Investments',
-                  style: Theme.of(context)
-                      .textTheme
-                      .titleMedium
-                      ?.copyWith(fontWeight: FontWeight.bold),
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
                 const Spacer(),
                 Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
                   decoration: BoxDecoration(
                     color: const Color(0xFF6366F1).withValues(alpha: 0.15),
                     borderRadius: BorderRadius.circular(12),
@@ -1031,9 +1397,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   child: Text(
                     '${investments.length} holdings',
                     style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.bold,
-                        color: Color(0xFF6366F1)),
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                      color: Color(0xFF6366F1),
+                    ),
                   ),
                 ),
               ],
@@ -1043,12 +1410,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
             Row(
               children: [
                 Expanded(
-                    child: _buildUpiStat(
-                        'Invested', totalInvested, const Color(0xFF6366F1), context)),
+                  child: _buildUpiStat(
+                    'Invested',
+                    totalInvested,
+                    const Color(0xFF6366F1),
+                    context,
+                  ),
+                ),
                 const SizedBox(width: 8),
                 Expanded(
-                    child: _buildUpiStat(
-                        'Current', totalCurrent, const Color(0xFF3B82F6), context)),
+                  child: _buildUpiStat(
+                    'Current',
+                    totalCurrent,
+                    const Color(0xFF3B82F6),
+                    context,
+                  ),
+                ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Container(
@@ -1057,22 +1434,28 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       color: gainColor.withValues(alpha: 0.1),
                       borderRadius: BorderRadius.circular(12),
                       border: Border.all(
-                          color: gainColor.withValues(alpha: 0.3), width: 2),
+                        color: gainColor.withValues(alpha: 0.3),
+                        width: 2,
+                      ),
                     ),
                     child: Column(
                       children: [
-                        Text('Gain/Loss',
-                            style: TextStyle(
-                                fontSize: 12,
-                                color: gainColor.withValues(alpha: 0.8),
-                                fontWeight: FontWeight.w600)),
+                        Text(
+                          'Gain/Loss',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: gainColor.withValues(alpha: 0.8),
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
                         const SizedBox(height: 4),
                         Text(
-                          '${gain >= 0 ? '+' : ''}${widget.currency}${gain.toStringAsFixed(0)}',
+                          '${gain >= 0 ? '+' : ''}${formatMoney(gain, widget.currency, decimals: 0)}',
                           style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.bold,
-                              color: gainColor),
+                            fontSize: 14,
+                            fontWeight: FontWeight.bold,
+                            color: gainColor,
+                          ),
                         ),
                         Text(
                           '${gainPct >= 0 ? '+' : ''}${gainPct.toStringAsFixed(1)}%',
@@ -1089,53 +1472,68 @@ class _DashboardScreenState extends State<DashboardScreen> {
               const SizedBox(height: 16),
               const Divider(),
               const SizedBox(height: 8),
-              Text('Top Holdings',
-                  style: Theme.of(context)
-                      .textTheme
-                      .titleSmall
-                      ?.copyWith(fontWeight: FontWeight.bold)),
+              Text(
+                'Top Holdings',
+                style: Theme.of(
+                  context,
+                ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold),
+              ),
               const SizedBox(height: 10),
               ...top.take(3).map((inv) {
                 final iGain = inv.currentValue - inv.investedAmount;
                 final iColor = iGain >= 0
-                    ? const Color(0xFF10B981)
-                    : const Color(0xFFEF4444);
+                    ? AppColors.income(context)
+                    : AppColors.expense(context);
                 return Padding(
                   padding: const EdgeInsets.only(bottom: 8),
                   child: Container(
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.5),
+                      color: Theme.of(
+                        context,
+                      ).colorScheme.surface.withValues(alpha: 0.5),
                       borderRadius: BorderRadius.circular(12),
                       border: Border.all(
-                          color:
-                              const Color(0xFF6366F1).withValues(alpha: 0.25)),
+                        color: const Color(0xFF6366F1).withValues(alpha: 0.25),
+                      ),
                     ),
                     child: Row(
                       children: [
                         Container(
                           padding: const EdgeInsets.all(6),
                           decoration: BoxDecoration(
-                            color: const Color(0xFF6366F1).withValues(alpha: 0.12),
+                            color: const Color(
+                              0xFF6366F1,
+                            ).withValues(alpha: 0.12),
                             borderRadius: BorderRadius.circular(8),
                           ),
-                          child: const Icon(Icons.auto_graph,
-                              size: 14, color: Color(0xFF6366F1)),
+                          child: const Icon(
+                            Icons.auto_graph,
+                            size: 14,
+                            color: Color(0xFF6366F1),
+                          ),
                         ),
                         const SizedBox(width: 10),
                         Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(inv.name,
-                                  style: const TextStyle(
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 13),
-                                  overflow: TextOverflow.ellipsis),
-                              Text(Investment.typeLabel(inv.type),
-                                  style: TextStyle(
-                                      fontSize: 10,
-                                      color: Colors.grey[600])),
+                              Text(
+                                inv.name,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 13,
+                                ),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              Text(
+                                Investment.typeLabel(inv.type),
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  color: Theme.of(context).colorScheme.onSurface
+                                      .withValues(alpha: 0.6),
+                                ),
+                              ),
                             ],
                           ),
                         ),
@@ -1143,16 +1541,23 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           crossAxisAlignment: CrossAxisAlignment.end,
                           children: [
                             Text(
-                              '${widget.currency}${inv.currentValue.toStringAsFixed(0)}',
+                              formatMoney(
+                                inv.currentValue,
+                                widget.currency,
+                                decimals: 0,
+                              ),
                               style: const TextStyle(
-                                  fontWeight: FontWeight.bold, fontSize: 13),
+                                fontWeight: FontWeight.bold,
+                                fontSize: 13,
+                              ),
                             ),
                             Text(
                               '${iGain >= 0 ? '+' : ''}${inv.gainLossPct.toStringAsFixed(1)}%',
                               style: TextStyle(
-                                  fontSize: 10,
-                                  color: iColor,
-                                  fontWeight: FontWeight.w600),
+                                fontSize: 10,
+                                color: iColor,
+                                fontWeight: FontWeight.w600,
+                              ),
                             ),
                           ],
                         ),
@@ -1170,23 +1575,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   // ── shared helpers ───────────────────────────────────────────────────────────
 
-  Widget _buildStat(
-      String label, double amount, Color color, BuildContext context) {
-    return Column(
-      children: [
-        Text(label, style: Theme.of(context).textTheme.bodyMedium),
-        const SizedBox(height: 8),
-        Text(
-          '${widget.currency}${amount.toStringAsFixed(2)}',
-          style: TextStyle(
-              fontSize: 18, fontWeight: FontWeight.bold, color: color),
-        ),
-      ],
-    );
-  }
-
   Widget _buildUpiStat(
-      String label, double amount, Color color, BuildContext context) {
+    String label,
+    double amount,
+    Color color,
+    BuildContext context,
+  ) {
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
@@ -1196,16 +1590,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ),
       child: Column(
         children: [
-          Text(label,
-              style: TextStyle(
-                  fontSize: 12,
-                  color: color.withValues(alpha: 0.8),
-                  fontWeight: FontWeight.w600)),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              color: color.withValues(alpha: 0.8),
+              fontWeight: FontWeight.w600,
+            ),
+          ),
           const SizedBox(height: 4),
           Text(
-            '${widget.currency}${amount.toStringAsFixed(0)}',
+            formatMoney(amount, widget.currency, decimals: 0),
             style: TextStyle(
-                fontSize: 16, fontWeight: FontWeight.bold, color: color),
+              fontSize: 16,
+              fontWeight: FontWeight.bold,
+              color: color,
+            ),
           ),
         ],
       ),
@@ -1232,7 +1632,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
           gradient: LinearGradient(
-            colors: [color.withValues(alpha: 0.1), color.withValues(alpha: 0.05)],
+            colors: [
+              color.withValues(alpha: 0.1),
+              color.withValues(alpha: 0.05),
+            ],
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
           ),
@@ -1256,31 +1659,53 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   child: Text(
                     label,
                     style: TextStyle(
-                        fontSize: 12,
-                        color: Colors.grey[700],
-                        fontWeight: FontWeight.w600),
+                      fontSize: 12,
+                      color: Theme.of(
+                        context,
+                      ).colorScheme.onSurface.withValues(alpha: 0.7),
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
               ],
             ),
             const SizedBox(height: 12),
-            Text(
-              '$currency${amount.toStringAsFixed(0)}',
-              style: TextStyle(
-                  fontSize: 20, fontWeight: FontWeight.bold, color: color),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text(
+                formatMoney(amount, currency, decimals: 0),
+                style: TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.bold,
+                  color: color,
+                ),
+              ),
             ),
             if (secondaryAmount != null) ...[
               const SizedBox(height: 4),
-              Text('of $currency${secondaryAmount.toStringAsFixed(0)}',
-                  style: TextStyle(fontSize: 11, color: Colors.grey[600])),
+              Text(
+                'of ${formatMoney(secondaryAmount, currency, decimals: 0)}',
+                style: TextStyle(
+                  fontSize: 11,
+                  color: Theme.of(
+                    context,
+                  ).colorScheme.onSurface.withValues(alpha: 0.6),
+                ),
+              ),
             ],
             if (subtitle != null) ...[
               const SizedBox(height: 4),
-              Text(subtitle,
-                  style: TextStyle(
-                      fontSize: 11,
-                      color: Colors.grey[600],
-                      fontWeight: FontWeight.w500)),
+              Text(
+                subtitle,
+                style: TextStyle(
+                  fontSize: 11,
+                  color: Theme.of(
+                    context,
+                  ).colorScheme.onSurface.withValues(alpha: 0.6),
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
             ],
           ],
         ),
@@ -1308,11 +1733,23 @@ class _CustomizeScreenState extends State<_CustomizeScreen> {
   @override
   void initState() {
     super.initState();
-    _visible =
-        widget.widgets.where((w) => w.visible).map((w) => w.copy()).toList();
-    _hidden =
-        widget.widgets.where((w) => !w.visible).map((w) => w.copy()).toList();
+    _visible = widget.widgets
+        .where((w) => w.visible)
+        .map((w) => w.copy())
+        .toList();
+    _hidden = widget.widgets
+        .where((w) => !w.visible)
+        .map((w) => w.copy())
+        .toList();
   }
+
+  // Every mutation persists immediately via widget.onSave — not just the
+  // explicit "Save" button. Previously a change only lived in this screen's
+  // local state until Save was tapped, so leaving any other way (system
+  // back gesture, the AppBar back arrow) silently discarded it and made it
+  // look like "removing a widget reverts to the original state." Calling
+  // onSave on every toggle/reorder closes that gap entirely.
+  void _persist() => widget.onSave([..._visible, ..._hidden]);
 
   void _hide(int index) {
     setState(() {
@@ -1320,6 +1757,7 @@ class _CustomizeScreenState extends State<_CustomizeScreen> {
       w.visible = false;
       _hidden.add(w);
     });
+    _persist();
   }
 
   void _show(int index) {
@@ -1328,32 +1766,52 @@ class _CustomizeScreenState extends State<_CustomizeScreen> {
       w.visible = true;
       _visible.add(w);
     });
+    _persist();
   }
 
   void _save() {
-    widget.onSave([..._visible, ..._hidden]);
+    _persist();
     Navigator.pop(context);
   }
 
   @override
   Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
         title: const Text('Customize Dashboard'),
         actions: [
           TextButton(
             onPressed: _save,
-            child: const Text('Save', style: TextStyle(fontWeight: FontWeight.bold)),
+            child: const Text(
+              'Save',
+              style: TextStyle(
+                fontWeight: FontWeight.bold,
+                color: Colors.white,
+              ),
+            ),
           ),
         ],
       ),
-      body: ListView(
-        children: [
-          _sectionHeader(context, 'Active Widgets',
-              'Drag to reorder • tap − to remove'),
-          ReorderableListView.builder(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
+      // Built on CustomScrollView + SliverReorderableList rather than
+      // nesting a plain ReorderableListView inside a ListView — that
+      // combination is a well-known Flutter footgun: the drag proxy tracks
+      // against the wrong scroll offset once the outer list has scrolled,
+      // and the whole-row drag recognizer can swallow taps meant for the
+      // "remove" button. SliverReorderableList is built to compose inside
+      // a CustomScrollView, so both problems go away, and wrapping only
+      // the handle icon in ReorderableDragStartListener means dragging is
+      // opt-in from the handle rather than "anywhere on the row."
+      body: CustomScrollView(
+        slivers: [
+          SliverToBoxAdapter(
+            child: _sectionHeader(
+              context,
+              'Active Widgets',
+              'Drag the handle to reorder • tap − to remove',
+            ),
+          ),
+          SliverReorderableList(
             itemCount: _visible.length,
             proxyDecorator: (child, index, animation) => Material(
               elevation: 6,
@@ -1368,27 +1826,36 @@ class _CustomizeScreenState extends State<_CustomizeScreen> {
                 leading: Container(
                   padding: const EdgeInsets.all(8),
                   decoration: BoxDecoration(
-                    color: Theme.of(context)
-                        .colorScheme
-                        .primaryContainer,
+                    color: cs.primaryContainer,
                     borderRadius: BorderRadius.circular(8),
                   ),
-                  child: Icon(w.icon,
-                      size: 20,
-                      color: Theme.of(context).colorScheme.primary),
+                  child: Icon(w.icon, size: 20, color: cs.primary),
                 ),
-                title: Text(w.title,
-                    style: const TextStyle(fontWeight: FontWeight.w500)),
+                title: Text(
+                  w.title,
+                  style: const TextStyle(fontWeight: FontWeight.w500),
+                ),
                 trailing: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     IconButton(
-                      icon: const Icon(Icons.remove_circle_outline,
-                          color: Color(0xFFEF4444)),
+                      icon: Icon(
+                        Icons.remove_circle_outline,
+                        color: AppColors.expense(context),
+                      ),
                       tooltip: 'Remove',
                       onPressed: () => _hide(index),
                     ),
-                    const Icon(Icons.drag_handle, color: Colors.grey),
+                    ReorderableDragStartListener(
+                      index: index,
+                      child: Padding(
+                        padding: const EdgeInsets.all(8),
+                        child: Icon(
+                          Icons.drag_handle,
+                          color: cs.onSurface.withValues(alpha: 0.5),
+                        ),
+                      ),
+                    ),
                   ],
                 ),
               );
@@ -1399,35 +1866,53 @@ class _CustomizeScreenState extends State<_CustomizeScreen> {
                 final item = _visible.removeAt(oldIndex);
                 _visible.insert(newIndex, item);
               });
+              _persist();
             },
           ),
           if (_hidden.isNotEmpty) ...[
-            _sectionHeader(context, 'Available Widgets', 'Tap + to add'),
-            ..._hidden.asMap().entries.map((e) {
-              final w = e.value;
-              return ListTile(
-                leading: Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: Theme.of(context)
-                        .colorScheme
-                        .surfaceContainerHighest,
-                    borderRadius: BorderRadius.circular(8),
+            SliverToBoxAdapter(
+              child: _sectionHeader(
+                context,
+                'Available Widgets',
+                'Tap + to add',
+              ),
+            ),
+            SliverList.list(
+              children: _hidden.asMap().entries.map((e) {
+                final w = e.value;
+                return ListTile(
+                  key: ValueKey('hidden_${w.id}'),
+                  leading: Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: cs.surfaceContainerHighest,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Icon(
+                      w.icon,
+                      size: 20,
+                      color: cs.onSurface.withValues(alpha: 0.5),
+                    ),
                   ),
-                  child: Icon(w.icon, size: 20, color: Colors.grey),
-                ),
-                title: Text(w.title,
-                    style: TextStyle(color: Colors.grey[600])),
-                trailing: IconButton(
-                  icon: const Icon(Icons.add_circle_outline,
-                      color: Color(0xFF10B981)),
-                  tooltip: 'Add',
-                  onPressed: () => _show(e.key),
-                ),
-              );
-            }),
+                  title: Text(
+                    w.title,
+                    style: TextStyle(
+                      color: cs.onSurface.withValues(alpha: 0.6),
+                    ),
+                  ),
+                  trailing: IconButton(
+                    icon: Icon(
+                      Icons.add_circle_outline,
+                      color: AppColors.income(context),
+                    ),
+                    tooltip: 'Add',
+                    onPressed: () => _show(e.key),
+                  ),
+                );
+              }).toList(),
+            ),
           ],
-          const SizedBox(height: 32),
+          const SliverToBoxAdapter(child: SizedBox(height: 32)),
         ],
       ),
     );
@@ -1439,13 +1924,21 @@ class _CustomizeScreenState extends State<_CustomizeScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(title,
-              style: Theme.of(context)
-                  .textTheme
-                  .titleSmall
-                  ?.copyWith(fontWeight: FontWeight.bold)),
-          Text(subtitle,
-              style: TextStyle(fontSize: 12, color: Colors.grey[500])),
+          Text(
+            title,
+            style: Theme.of(
+              context,
+            ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold),
+          ),
+          Text(
+            subtitle,
+            style: TextStyle(
+              fontSize: 12,
+              color: Theme.of(
+                context,
+              ).colorScheme.onSurface.withValues(alpha: 0.55),
+            ),
+          ),
         ],
       ),
     );
@@ -1459,6 +1952,7 @@ class CategoryTransactionsScreen extends StatelessWidget {
   final List<Transaction> transactions;
   final Category category;
   final String currency;
+  final String periodLabel;
 
   const CategoryTransactionsScreen({
     super.key,
@@ -1466,6 +1960,7 @@ class CategoryTransactionsScreen extends StatelessWidget {
     required this.transactions,
     required this.category,
     required this.currency,
+    required this.periodLabel,
   });
 
   @override
@@ -1481,7 +1976,10 @@ class CategoryTransactionsScreen extends StatelessWidget {
         flexibleSpace: Container(
           decoration: BoxDecoration(
             gradient: LinearGradient(
-              colors: [category.colorData, category.colorData.withValues(alpha: 0.8)],
+              colors: [
+                category.colorData,
+                category.colorData.withValues(alpha: 0.8),
+              ],
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
             ),
@@ -1506,16 +2004,18 @@ class CategoryTransactionsScreen extends StatelessWidget {
                 Icon(category.iconData, size: 48, color: category.colorData),
                 const SizedBox(height: 12),
                 Text(
-                  '${transactions.length} Transactions',
+                  '${transactions.length} transaction${transactions.length == 1 ? '' : 's'} • $periodLabel',
                   style: TextStyle(
                     fontSize: 16,
-                    color: Colors.grey[700],
+                    color: Theme.of(
+                      context,
+                    ).colorScheme.onSurface.withValues(alpha: 0.7),
                     fontWeight: FontWeight.w600,
                   ),
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  '$currency${totalAmount.toStringAsFixed(2)}',
+                  formatMoney(totalAmount, currency),
                   style: TextStyle(
                     fontSize: 32,
                     fontWeight: FontWeight.bold,
@@ -1531,12 +2031,23 @@ class CategoryTransactionsScreen extends StatelessWidget {
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Icon(Icons.receipt_long_outlined,
-                            size: 64, color: Colors.grey[400]),
+                        Icon(
+                          Icons.receipt_long_outlined,
+                          size: 64,
+                          color: Theme.of(
+                            context,
+                          ).colorScheme.onSurface.withValues(alpha: 0.4),
+                        ),
                         const SizedBox(height: 16),
-                        Text('No transactions',
-                            style: TextStyle(
-                                fontSize: 16, color: Colors.grey[600])),
+                        Text(
+                          'No transactions',
+                          style: TextStyle(
+                            fontSize: 16,
+                            color: Theme.of(
+                              context,
+                            ).colorScheme.onSurface.withValues(alpha: 0.6),
+                          ),
+                        ),
                       ],
                     ),
                   )
@@ -1551,12 +2062,15 @@ class CategoryTransactionsScreen extends StatelessWidget {
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(16),
                           side: BorderSide(
-                              color: category.colorData.withValues(alpha: 0.2),
-                              width: 1),
+                            color: category.colorData.withValues(alpha: 0.2),
+                            width: 1,
+                          ),
                         ),
                         child: ListTile(
                           contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 16, vertical: 8),
+                            horizontal: 16,
+                            vertical: 8,
+                          ),
                           leading: Container(
                             padding: const EdgeInsets.all(12),
                             decoration: BoxDecoration(
@@ -1568,21 +2082,32 @@ class CategoryTransactionsScreen extends StatelessWidget {
                               ),
                               borderRadius: BorderRadius.circular(12),
                             ),
-                            child: Icon(category.iconData,
-                                color: category.colorData, size: 24),
+                            child: Icon(
+                              category.iconData,
+                              color: category.colorData,
+                              size: 24,
+                            ),
                           ),
-                          title: Text(transaction.title,
-                              style: const TextStyle(
-                                  fontWeight: FontWeight.bold, fontSize: 15)),
+                          title: Text(
+                            transaction.title,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 15,
+                            ),
+                          ),
                           subtitle: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               const SizedBox(height: 4),
                               Text(
-                                DateFormat('dd MMM yyyy, hh:mm a')
-                                    .format(transaction.date),
+                                DateFormat(
+                                  'dd MMM yyyy, hh:mm a',
+                                ).format(transaction.date),
                                 style: TextStyle(
-                                    fontSize: 12, color: Colors.grey[600]),
+                                  fontSize: 12,
+                                  color: Theme.of(context).colorScheme.onSurface
+                                      .withValues(alpha: 0.6),
+                                ),
                               ),
                               if (transaction.notes != null &&
                                   transaction.notes!.isNotEmpty) ...[
@@ -1590,9 +2115,13 @@ class CategoryTransactionsScreen extends StatelessWidget {
                                 Text(
                                   transaction.notes!,
                                   style: TextStyle(
-                                      fontSize: 11,
-                                      color: Colors.grey[500],
-                                      fontStyle: FontStyle.italic),
+                                    fontSize: 11,
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .onSurface
+                                        .withValues(alpha: 0.55),
+                                    fontStyle: FontStyle.italic,
+                                  ),
                                   maxLines: 2,
                                   overflow: TextOverflow.ellipsis,
                                 ),
@@ -1601,13 +2130,15 @@ class CategoryTransactionsScreen extends StatelessWidget {
                           ),
                           trailing: Container(
                             padding: const EdgeInsets.symmetric(
-                                horizontal: 12, vertical: 6),
+                              horizontal: 12,
+                              vertical: 6,
+                            ),
                             decoration: BoxDecoration(
                               color: category.colorData.withValues(alpha: 0.1),
                               borderRadius: BorderRadius.circular(8),
                             ),
                             child: Text(
-                              '-$currency${transaction.amount.toStringAsFixed(2)}',
+                              '-${formatMoney(transaction.amount, currency)}',
                               style: TextStyle(
                                 fontWeight: FontWeight.bold,
                                 fontSize: 14,

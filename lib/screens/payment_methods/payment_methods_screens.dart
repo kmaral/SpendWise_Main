@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 
 import '../../data/data_manager.dart';
 import '../../models/models.dart';
+import '../../widgets/empty_state.dart';
+import '../../theme/app_colors.dart';
 
 class PaymentMethodsScreen extends StatefulWidget {
   final List<Account> accounts;
@@ -52,7 +54,7 @@ class _PaymentMethodsScreenState extends State<PaymentMethodsScreen> {
 
   Future<void> _load() async {
     final methods = await DataManager.getPaymentMethods();
-    setState(() => _methods = methods);
+    if (mounted) setState(() => _methods = methods);
   }
 
   @override
@@ -61,39 +63,19 @@ class _PaymentMethodsScreenState extends State<PaymentMethodsScreen> {
       appBar: AppBar(
         title: const Text('Payment Methods'),
         flexibleSpace: Container(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              colors: [
-                Theme.of(context).colorScheme.primary,
-                Theme.of(context).colorScheme.secondary,
-              ],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-            ),
-          ),
+          decoration: BoxDecoration(gradient: HeaderColors.gradientOf(context)),
         ),
       ),
       body: _methods.isEmpty
-          ? Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: const [
-                  Icon(Icons.payment, size: 64, color: Colors.grey),
-                  SizedBox(height: 16),
-                  Text(
-                    'No payment methods yet',
-                    style: TextStyle(fontSize: 16, color: Colors.grey),
-                  ),
-                  SizedBox(height: 8),
-                  Text(
-                    'Tap + to add your first payment method',
-                    style: TextStyle(fontSize: 14, color: Colors.grey),
-                  ),
-                ],
+          ? const Center(
+              child: EmptyState(
+                icon: Icons.payment_outlined,
+                title: 'No payment methods yet',
+                subtitle: 'Tap + to add your first payment method',
               ),
             )
           : ListView.builder(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
               itemCount: _methods.length,
               itemBuilder: (context, i) {
                 final m = _methods[i];
@@ -120,17 +102,13 @@ class _PaymentMethodsScreenState extends State<PaymentMethodsScreen> {
                       )
                     : null;
                 return Card(
-                  elevation: 2,
                   margin: const EdgeInsets.only(bottom: 12),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
-                  ),
                   child: ListTile(
                     contentPadding: const EdgeInsets.all(16),
                     leading: Container(
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
-                        color: m.color.withOpacity(0.1),
+                        color: m.color.withValues(alpha: 0.1),
                         borderRadius: BorderRadius.circular(12),
                       ),
                       child: Icon(m.icon, color: m.color, size: 28),
@@ -150,7 +128,9 @@ class _PaymentMethodsScreenState extends State<PaymentMethodsScreen> {
                           m.displayInfo,
                           style: TextStyle(
                             fontSize: 14,
-                            color: Colors.grey.shade700,
+                            color: Theme.of(
+                              context,
+                            ).colorScheme.onSurface.withValues(alpha: 0.65),
                           ),
                         ),
                         const SizedBox(height: 2),
@@ -170,14 +150,22 @@ class _PaymentMethodsScreenState extends State<PaymentMethodsScreen> {
                                 Icon(
                                   Icons.link,
                                   size: 12,
-                                  color: Colors.grey.shade600,
+                                  color: Theme.of(context).colorScheme.onSurface
+                                      .withValues(alpha: 0.55),
                                 ),
                                 const SizedBox(width: 4),
-                                Text(
-                                  'Account: ${account.name}',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: Colors.grey.shade600,
+                                Expanded(
+                                  child: Text(
+                                    'Account: ${account.name}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .onSurface
+                                          .withValues(alpha: 0.55),
+                                    ),
                                   ),
                                 ),
                               ],
@@ -191,14 +179,22 @@ class _PaymentMethodsScreenState extends State<PaymentMethodsScreen> {
                                 Icon(
                                   Icons.link,
                                   size: 12,
-                                  color: Colors.grey.shade600,
+                                  color: Theme.of(context).colorScheme.onSurface
+                                      .withValues(alpha: 0.55),
                                 ),
                                 const SizedBox(width: 4),
-                                Text(
-                                  'Card: ${card.name}',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: Colors.grey.shade600,
+                                Expanded(
+                                  child: Text(
+                                    'Card: ${card.name}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .onSurface
+                                          .withValues(alpha: 0.55),
+                                    ),
                                   ),
                                 ),
                               ],
@@ -281,29 +277,24 @@ class _AddPaymentMethodScreenState extends State<AddPaymentMethodScreen> {
       appBar: AppBar(
         title: const Text('Add Payment Method'),
         flexibleSpace: Container(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              colors: [
-                Theme.of(context).colorScheme.primary,
-                Theme.of(context).colorScheme.secondary,
-              ],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-            ),
-          ),
+          decoration: BoxDecoration(gradient: HeaderColors.gradientOf(context)),
         ),
       ),
       body: Form(
         key: _formKey,
         child: ListView(
+          // Keeps every field built, so validate() checks scrolled-off ones.
+          cacheExtent: 10000,
           padding: const EdgeInsets.all(16),
           children: [
             Card(
               elevation: 0,
               shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(16),
+                borderRadius: BorderRadius.circular(20),
                 side: BorderSide(
-                  color: Theme.of(context).colorScheme.outline.withOpacity(0.2),
+                  color: Theme.of(
+                    context,
+                  ).colorScheme.outline.withValues(alpha: 0.2),
                 ),
               ),
               child: Padding(
@@ -355,7 +346,7 @@ class _AddPaymentMethodScreenState extends State<AddPaymentMethodScreen> {
                 filled: true,
                 fillColor: Theme.of(
                   context,
-                ).colorScheme.surfaceContainerHighest.withOpacity(0.3),
+                ).colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
               ),
               validator: (v) => v?.isEmpty ?? true ? 'Required' : null,
             ),
@@ -371,7 +362,7 @@ class _AddPaymentMethodScreenState extends State<AddPaymentMethodScreen> {
                   filled: true,
                   fillColor: Theme.of(
                     context,
-                  ).colorScheme.surfaceContainerHighest.withOpacity(0.3),
+                  ).colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
                 ),
                 keyboardType: TextInputType.emailAddress,
                 validator: (v) =>
@@ -389,7 +380,7 @@ class _AddPaymentMethodScreenState extends State<AddPaymentMethodScreen> {
                   filled: true,
                   fillColor: Theme.of(
                     context,
-                  ).colorScheme.surfaceContainerHighest.withOpacity(0.3),
+                  ).colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
                 ),
                 keyboardType: TextInputType.number,
                 maxLength: 4,
@@ -407,11 +398,12 @@ class _AddPaymentMethodScreenState extends State<AddPaymentMethodScreen> {
                 filled: true,
                 fillColor: Theme.of(
                   context,
-                ).colorScheme.surfaceContainerHighest.withOpacity(0.3),
+                ).colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
               ),
             ),
             const SizedBox(height: 16),
             DropdownButtonFormField<String?>(
+              isExpanded: true,
               initialValue: _linkedAccountId,
               decoration: InputDecoration(
                 labelText: 'Link to Account (Optional)',
@@ -420,7 +412,7 @@ class _AddPaymentMethodScreenState extends State<AddPaymentMethodScreen> {
                 filled: true,
                 fillColor: Theme.of(
                   context,
-                ).colorScheme.surfaceContainerHighest.withOpacity(0.3),
+                ).colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
               ),
               items: [
                 const DropdownMenuItem(value: null, child: Text('None')),
@@ -431,7 +423,9 @@ class _AddPaymentMethodScreenState extends State<AddPaymentMethodScreen> {
                       children: [
                         Icon(a.icon, size: 20, color: a.color),
                         const SizedBox(width: 8),
-                        Text(a.name),
+                        Expanded(
+                          child: Text(a.name, overflow: TextOverflow.ellipsis),
+                        ),
                       ],
                     ),
                   ),
@@ -442,6 +436,7 @@ class _AddPaymentMethodScreenState extends State<AddPaymentMethodScreen> {
             if (_type == 'credit_card' && widget.creditCards.isNotEmpty) ...[
               const SizedBox(height: 16),
               DropdownButtonFormField<String?>(
+                isExpanded: true,
                 initialValue: _linkedCreditCardId,
                 decoration: InputDecoration(
                   labelText: 'Link to Credit Card (Optional)',
@@ -450,7 +445,7 @@ class _AddPaymentMethodScreenState extends State<AddPaymentMethodScreen> {
                   filled: true,
                   fillColor: Theme.of(
                     context,
-                  ).colorScheme.surfaceContainerHighest.withOpacity(0.3),
+                  ).colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
                 ),
                 items: [
                   const DropdownMenuItem(value: null, child: Text('None')),
@@ -556,16 +551,7 @@ class _EditPaymentMethodScreenState extends State<EditPaymentMethodScreen> {
       appBar: AppBar(
         title: const Text('Edit Payment Method'),
         flexibleSpace: Container(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              colors: [
-                Theme.of(context).colorScheme.primary,
-                Theme.of(context).colorScheme.secondary,
-              ],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-            ),
-          ),
+          decoration: BoxDecoration(gradient: HeaderColors.gradientOf(context)),
         ),
         actions: [
           IconButton(icon: const Icon(Icons.delete), onPressed: _delete),
@@ -574,14 +560,18 @@ class _EditPaymentMethodScreenState extends State<EditPaymentMethodScreen> {
       body: Form(
         key: _formKey,
         child: ListView(
+          // Keeps every field built, so validate() checks scrolled-off ones.
+          cacheExtent: 10000,
           padding: const EdgeInsets.all(16),
           children: [
             Card(
               elevation: 0,
               shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(16),
+                borderRadius: BorderRadius.circular(20),
                 side: BorderSide(
-                  color: Theme.of(context).colorScheme.outline.withOpacity(0.2),
+                  color: Theme.of(
+                    context,
+                  ).colorScheme.outline.withValues(alpha: 0.2),
                 ),
               ),
               child: Padding(
@@ -633,7 +623,7 @@ class _EditPaymentMethodScreenState extends State<EditPaymentMethodScreen> {
                 filled: true,
                 fillColor: Theme.of(
                   context,
-                ).colorScheme.surfaceContainerHighest.withOpacity(0.3),
+                ).colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
               ),
               validator: (v) => v?.isEmpty ?? true ? 'Required' : null,
             ),
@@ -649,7 +639,7 @@ class _EditPaymentMethodScreenState extends State<EditPaymentMethodScreen> {
                   filled: true,
                   fillColor: Theme.of(
                     context,
-                  ).colorScheme.surfaceContainerHighest.withOpacity(0.3),
+                  ).colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
                 ),
                 keyboardType: TextInputType.emailAddress,
                 validator: (v) =>
@@ -667,7 +657,7 @@ class _EditPaymentMethodScreenState extends State<EditPaymentMethodScreen> {
                   filled: true,
                   fillColor: Theme.of(
                     context,
-                  ).colorScheme.surfaceContainerHighest.withOpacity(0.3),
+                  ).colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
                 ),
                 keyboardType: TextInputType.number,
                 maxLength: 4,
@@ -685,11 +675,12 @@ class _EditPaymentMethodScreenState extends State<EditPaymentMethodScreen> {
                 filled: true,
                 fillColor: Theme.of(
                   context,
-                ).colorScheme.surfaceContainerHighest.withOpacity(0.3),
+                ).colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
               ),
             ),
             const SizedBox(height: 16),
             DropdownButtonFormField<String?>(
+              isExpanded: true,
               initialValue: _linkedAccountId,
               decoration: InputDecoration(
                 labelText: 'Link to Account (Optional)',
@@ -698,7 +689,7 @@ class _EditPaymentMethodScreenState extends State<EditPaymentMethodScreen> {
                 filled: true,
                 fillColor: Theme.of(
                   context,
-                ).colorScheme.surfaceContainerHighest.withOpacity(0.3),
+                ).colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
               ),
               items: [
                 const DropdownMenuItem(value: null, child: Text('None')),
@@ -709,7 +700,9 @@ class _EditPaymentMethodScreenState extends State<EditPaymentMethodScreen> {
                       children: [
                         Icon(a.icon, size: 20, color: a.color),
                         const SizedBox(width: 8),
-                        Text(a.name),
+                        Expanded(
+                          child: Text(a.name, overflow: TextOverflow.ellipsis),
+                        ),
                       ],
                     ),
                   ),
@@ -720,6 +713,7 @@ class _EditPaymentMethodScreenState extends State<EditPaymentMethodScreen> {
             if (_type == 'credit_card' && widget.creditCards.isNotEmpty) ...[
               const SizedBox(height: 16),
               DropdownButtonFormField<String?>(
+                isExpanded: true,
                 initialValue: _linkedCreditCardId,
                 decoration: InputDecoration(
                   labelText: 'Link to Credit Card (Optional)',
@@ -728,7 +722,7 @@ class _EditPaymentMethodScreenState extends State<EditPaymentMethodScreen> {
                   filled: true,
                   fillColor: Theme.of(
                     context,
-                  ).colorScheme.surfaceContainerHighest.withOpacity(0.3),
+                  ).colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
                 ),
                 items: [
                   const DropdownMenuItem(value: null, child: Text('None')),
@@ -778,6 +772,8 @@ class _EditPaymentMethodScreenState extends State<EditPaymentMethodScreen> {
       linkedAccountId: _linkedAccountId,
       linkedCreditCardId: _type == 'credit_card' ? _linkedCreditCardId : null,
       bankName: _bankCtrl.text.isEmpty ? null : _bankCtrl.text,
+      profileId: widget.method.profileId,
+      groupId: widget.method.groupId,
     );
 
     final methods = await DataManager.getPaymentMethods();
@@ -802,7 +798,10 @@ class _EditPaymentMethodScreenState extends State<EditPaymentMethodScreen> {
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Delete', style: TextStyle(color: Colors.red)),
+            child: Text(
+              'Delete',
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
           ),
         ],
       ),

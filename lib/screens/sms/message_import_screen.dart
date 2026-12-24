@@ -1,0 +1,1008 @@
+import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
+import 'package:permission_handler/permission_handler.dart';
+
+import '../../data/data_manager.dart';
+import '../../models/models.dart';
+import '../../services/gmail_reader_service.dart';
+import '../../services/message_import_service.dart';
+import '../../services/sms_reader_service.dart';
+import '../../services/transaction_message_parser.dart';
+import '../../theme/app_colors.dart';
+import '../../widgets/app_bottom_sheet.dart';
+import '../../widgets/empty_state.dart';
+import '../../utils/money_format.dart';
+import '../../utils/period.dart';
+import '../../utils/uncategorized.dart';
+import '../../widgets/month_year_picker.dart';
+import '../../widgets/needs_category_banner.dart';
+import '../categories/category_picker_sheet.dart';
+import '../categories/uncategorized_screen.dart';
+
+/// Finds transactions in SMS and Gmail and adds the ones the user confirms.
+/// Nothing is saved until they tap "Add".
+class MessageImportScreen extends StatefulWidget {
+  final String currency;
+
+  const MessageImportScreen({super.key, required this.currency});
+
+  @override
+  State<MessageImportScreen> createState() => _MessageImportScreenState();
+}
+
+class _MessageImportScreenState extends State<MessageImportScreen>
+    with WidgetsBindingObserver {
+  /// The month being imported, unless the user picked [_dates] instead.
+  Period _month = Period.current(PeriodUnit.month);
+  DateTimeRange? _dates;
+  bool _scanning = true;
+  bool _saving = false;
+  bool _openedSettings = false;
+  int _scanId = 0;
+
+  bool _smsReady = false;
+  bool _emailReady = false;
+  int _smsFound = 0;
+  int _emailFound = 0;
+  String? _smsError;
+  String? _emailError;
+  bool _emailTruncated = false;
+
+  List<ImportCandidate> _candidates = [];
+  final Set<ImportCandidate> _selected = {};
+  List<Category> _categories = [];
+  List<Account> _accounts = [];
+  List<CreditCard> _cards = [];
+
+  /// Saved transactions still waiting for a category.
+  int _needCategory = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _start();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Coming back from the system settings, where SMS may now be allowed.
+    if (state == AppLifecycleState.resumed && _openedSettings) {
+      _openedSettings = false;
+      _scan();
+    }
+  }
+
+  Future<void> _start() async {
+    // Ask for SMS access if it's missing, unless SMS was switched off.
+    final sms = await MessageImportSettings.smsEnabled();
+    if (SmsReaderService.isSupported &&
+        sms != false &&
+        !await SmsReaderService.hasPermission()) {
+      final access = await SmsReaderService.requestPermission();
+      if (access == SmsAccess.granted) {
+        await MessageImportSettings.setSmsEnabled(true);
+      }
+    }
+    await _scan();
+  }
+
+  /// "this month", "in November 2026" or "from 1 Jan 2026 to 31 Mar 2026".
+  String get _rangeText {
+    final dates = _dates;
+    if (dates == null) return _month.inWords;
+    final format = DateFormat('d MMM yyyy');
+    return 'from ${format.format(dates.start)} to ${format.format(dates.end)}';
+  }
+
+  static DateTime get _firstDate => DateTime(DateTime.now().year - 5);
+
+  void _showMonth(Period month) {
+    _dates = null;
+    _month = month;
+    _scan();
+  }
+
+  Future<void> _pickMonth() async {
+    final picked = await showMonthYearPicker(
+      context,
+      initialDate: _month.start,
+      firstDate: _firstDate,
+      lastDate: DateTime.now(),
+    );
+    if (picked != null && mounted) {
+      _showMonth(Period(PeriodUnit.month, picked));
+    }
+  }
+
+  Future<void> _pickDates() async {
+    final now = DateTime.now();
+    final dates = await showDateRangePicker(
+      context: context,
+      firstDate: _firstDate,
+      lastDate: now,
+      initialDateRange: _dates,
+      helpText: 'Find transactions between',
+      saveText: 'Find',
+    );
+    if (dates == null || !mounted) return;
+    _dates = dates;
+    await _scan();
+  }
+
+  Widget _buildRangePicker(ColorScheme cs) {
+    final dates = _dates;
+    final short = DateFormat('d MMM yy');
+    return Column(
+      children: [
+        if (dates == null)
+          Row(
+            children: [
+              IconButton(
+                tooltip: 'Previous month',
+                icon: const Icon(Icons.chevron_left),
+                onPressed: _saving || !_month.start.isAfter(_firstDate)
+                    ? null
+                    : () => _showMonth(_month.previous),
+              ),
+              Expanded(
+                child: TextButton.icon(
+                  onPressed: _saving ? null : _pickMonth,
+                  iconAlignment: IconAlignment.end,
+                  icon: const Icon(Icons.expand_more, size: 20),
+                  label: Text(
+                    _month.label,
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                      color: cs.onSurface,
+                    ),
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Next month',
+                icon: const Icon(Icons.chevron_right),
+                onPressed: _saving || _month.isCurrent
+                    ? null
+                    : () => _showMonth(_month.next),
+              ),
+            ],
+          ),
+        dates == null
+            ? TextButton.icon(
+                onPressed: _saving ? null : _pickDates,
+                icon: const Icon(Icons.date_range, size: 18),
+                label: const Text('More than a month? Choose dates'),
+              )
+            : InputChip(
+                avatar: const Icon(Icons.date_range, size: 18),
+                label: Text(
+                  '${short.format(dates.start)} – ${short.format(dates.end)}',
+                ),
+                onPressed: _saving ? null : _pickDates,
+                deleteButtonTooltipMessage: 'Back to one month',
+                onDeleted: _saving ? null : () => _showMonth(_month),
+              ),
+      ],
+    );
+  }
+
+  Future<void> _countNeedCategory() async {
+    try {
+      final all = await DataManager.getTransactions();
+      if (mounted) {
+        setState(() => _needCategory = all.where(needsCategory).length);
+      }
+    } catch (_) {
+      // Only a reminder; the Transactions page shows it too.
+    }
+  }
+
+  Future<void> _chooseCategories() async {
+    // The snackbar can outlive this page.
+    if (!mounted) return;
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => UncategorizedScreen(currency: widget.currency),
+      ),
+    );
+    if (mounted) await _refreshCategories();
+  }
+
+  /// After sorting, new categories may exist for the remaining messages.
+  Future<void> _refreshCategories() async {
+    await _countNeedCategory();
+    try {
+      final categories = await DataManager.getCategories();
+      if (!mounted) return;
+      setState(() {
+        _categories = categories;
+        for (final c in _candidates.where((c) => c.category == null)) {
+          c.category = MessageImportService.findCategory(
+            categories,
+            c.suggestedCategory,
+            c.type,
+          )?.name;
+        }
+      });
+    } catch (_) {
+      // Keep the categories already loaded.
+    }
+  }
+
+  Future<void> _scan() async {
+    final scanId = ++_scanId;
+    if (!mounted) return;
+    _countNeedCategory();
+    setState(() {
+      _scanning = true;
+      _smsError = _emailError = null;
+    });
+
+    final smsReady =
+        await MessageImportSettings.smsEnabled() != false &&
+        await SmsReaderService.hasPermission();
+    final emailOn = await MessageImportSettings.emailEnabled();
+
+    final dates = _dates;
+    final from = dates?.start ?? _month.start;
+    // The last chosen day counts in full.
+    final to = dates == null
+        ? _month.end
+        : DateTime(dates.end.year, dates.end.month, dates.end.day + 1);
+
+    Future<List<ParsedMessage>> readSms() async {
+      if (!smsReady) return const [];
+      try {
+        return await SmsReaderService.read(from: from, to: to);
+      } catch (e) {
+        _smsError = "Couldn't read SMS";
+        return const [];
+      }
+    }
+
+    Future<GmailResult?> readEmail() async {
+      if (!emailOn) return null;
+      try {
+        return await GmailReaderService.read(from: from, to: to);
+      } catch (e) {
+        _emailError = e is GmailException
+            ? e.message
+            : "Couldn't reach Gmail. Check your connection.";
+        return null;
+      }
+    }
+
+    try {
+      final (sms, email) = await (readSms(), readEmail()).wait;
+      final emails = email?.messages ?? const <ParsedMessage>[];
+      final (candidates, categories, accounts, cards) = await (
+        MessageImportService.buildCandidates([...sms, ...emails]),
+        DataManager.getCategories(),
+        DataManager.getAccounts(),
+        DataManager.getCreditCards(),
+      ).wait;
+      if (!mounted || scanId != _scanId) return;
+      setState(() {
+        _smsReady = smsReady;
+        _emailReady = emailOn && (email != null || _emailError != null);
+        _smsFound = sms.length;
+        _emailFound = emails.length;
+        _emailTruncated = email?.truncated ?? false;
+        _candidates = candidates;
+        _categories = categories;
+        _accounts = accounts;
+        _cards = cards;
+        _selected.clear();
+      });
+    } catch (e) {
+      if (mounted && scanId == _scanId) {
+        _showMessage("Couldn't load your transactions. Please try again.");
+      }
+    } finally {
+      if (mounted && scanId == _scanId) setState(() => _scanning = false);
+    }
+  }
+
+  void _showMessage(String text, {SnackBarAction? action}) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(text), action: action));
+  }
+
+  Future<void> _allowSms() async {
+    final access = await SmsReaderService.requestPermission();
+    if (!mounted) return;
+    if (access == SmsAccess.granted) {
+      await MessageImportSettings.setSmsEnabled(true);
+      await _scan();
+    } else if (access == SmsAccess.permanentlyDenied) {
+      _openedSettings = true;
+      await MessageImportSettings.setSmsEnabled(true);
+      await openAppSettings();
+    }
+  }
+
+  Future<void> _connectEmail() async {
+    try {
+      if (!await GmailReaderService.connect()) return;
+      await MessageImportSettings.setEmailEnabled(true);
+      await _scan();
+    } on GmailException catch (e) {
+      if (mounted) _showMessage(e.message);
+    }
+  }
+
+  Future<void> _ignore(ImportCandidate c) async {
+    final index = _candidates.indexOf(c);
+    setState(() {
+      _candidates.remove(c);
+      _selected.remove(c);
+    });
+    await MessageImportService.ignore(c);
+    if (!mounted) return;
+    _showMessage(
+      "Ignored. It won't be shown again.",
+      action: SnackBarAction(
+        label: 'Undo',
+        onPressed: () async {
+          await MessageImportService.undoIgnore(c);
+          if (!mounted || _candidates.contains(c)) return;
+          setState(
+            () => _candidates.insert(index.clamp(0, _candidates.length), c),
+          );
+        },
+      ),
+    );
+  }
+
+  /// Candidates that should get the same answer as [c] when its category is
+  /// missing: same suggested category or, failing that, same description.
+  List<ImportCandidate> _sameCategoryQuestion(ImportCandidate c) {
+    String key(ImportCandidate x) => x.suggestedCategory != null
+        ? 's|${x.type}|${x.suggestedCategory!.toLowerCase()}'
+        : 'd|${x.type}|${x.description.toLowerCase()}';
+    return _candidates
+        .where((x) => x == c || (x.category == null && key(x) == key(c)))
+        .toList();
+  }
+
+  /// Optional: anything left without a category can be sorted after importing.
+  Future<void> _askCategory(ImportCandidate c) async {
+    final group = c.category == null ? _sameCategoryQuestion(c) : [c];
+    final missing = c.category == null ? c.suggestedCategory : null;
+    final choice = await showCategoryPicker(
+      context,
+      type: c.type,
+      categories: _categories.where((x) => x.type == c.type).toList(),
+      missing: missing,
+      selected: c.category,
+      currency: widget.currency,
+      tags: c.tags,
+      onCreated: (created) {
+        if (mounted) setState(() => _categories.add(created));
+      },
+      transactions: [
+        for (final x in [c, ...group.where((x) => x != c)])
+          PickerTransaction(
+            name: x.description,
+            amount: x.amount,
+            date: x.message.date,
+            account: _accountName(x.accountId),
+            message: x.message.snippet,
+          ),
+      ],
+    );
+    if (choice == null || !mounted) return;
+    setState(() {
+      for (final x in group) {
+        x.category = choice.category.name;
+        x.tags = [...choice.tags];
+      }
+    });
+  }
+
+  Future<void> _edit(ImportCandidate c) async {
+    final last4 = c.message.last4;
+    final oldAccount = c.accountId;
+    final oldType = c.type;
+    final saved = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (context) => Padding(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.viewInsetsOf(context).bottom,
+        ),
+        child: _EditSheet(
+          candidate: c,
+          currency: widget.currency,
+          accounts: _accounts,
+          cards: _cards,
+        ),
+      ),
+    );
+    if (saved != true || !mounted) return;
+    setState(() {
+      if (c.type != oldType) {
+        // Income and expense have separate categories.
+        c.category = MessageImportService.findCategory(
+          _categories,
+          c.category,
+          c.type,
+        )?.name;
+      }
+      if (last4 != null && c.accountId != oldAccount) {
+        for (final x in _candidates.where((x) => x.message.last4 == last4)) {
+          x.accountId = c.accountId;
+        }
+      }
+    });
+    if (last4 != null && c.accountId != oldAccount) {
+      await MessageImportService.rememberAccount(last4, c.accountId);
+    }
+  }
+
+  Future<void> _addSelected() async {
+    final chosen = _candidates.where(_selected.contains).toList();
+    setState(() => _saving = true);
+    try {
+      if (DataManager.usesFirebase) {
+        final network = await Connectivity().checkConnectivity();
+        if (network.every((n) => n == ConnectivityResult.none)) {
+          if (mounted) {
+            _showMessage("You're offline. Connect and try again.");
+          }
+          return;
+        }
+      }
+      final result = await MessageImportService.addConfirmed(chosen);
+      if (!mounted) return;
+      setState(() {
+        _candidates.removeWhere(chosen.contains);
+        _selected.clear();
+      });
+      await _countNeedCategory();
+      if (!mounted) return;
+      final unsorted = result.added == 0
+          ? 0
+          : chosen.where((c) => c.category == null).length;
+      final added =
+          'Added ${result.added} transaction${result.added == 1 ? '' : 's'}';
+      _showMessage(
+        result.balancesUpdated
+            ? unsorted == 0
+                  ? added
+                  : '$added. $unsorted still need${unsorted == 1 ? 's' : ''} '
+                        'a category.'
+            : "$added, but account balances couldn't be updated. "
+                  'Please check them.',
+        action: unsorted == 0
+            ? null
+            : SnackBarAction(label: 'Choose', onPressed: _chooseCategories),
+      );
+    } catch (e) {
+      if (mounted) {
+        _showMessage("Couldn't add the transactions. Please try again.");
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Import transactions'),
+        flexibleSpace: Container(
+          decoration: BoxDecoration(gradient: HeaderColors.gradientOf(context)),
+        ),
+      ),
+      body: CustomScrollView(
+        slivers: [
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+            sliver: SliverList.list(
+              children: [
+                _buildRangePicker(cs),
+                const SizedBox(height: 8),
+                _buildSmsTile(),
+                const SizedBox(height: 8),
+                _buildEmailTile(),
+                NeedsCategoryBanner(
+                  count: _needCategory,
+                  currency: widget.currency,
+                  margin: const EdgeInsets.only(top: 8),
+                  onDone: _refreshCategories,
+                ),
+              ],
+            ),
+          ),
+          if (_scanning)
+            const SliverFillRemaining(
+              hasScrollBody: false,
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else if (_candidates.isEmpty)
+            SliverToBoxAdapter(
+              child: EmptyState(
+                icon: Icons.mark_email_read_outlined,
+                title: _smsReady || _emailReady
+                    ? 'Nothing new to add'
+                    : 'Allow SMS or connect Gmail',
+                subtitle: _smsReady || _emailReady
+                    ? 'No new transactions $_rangeText'
+                    : 'Bank alerts are read on this phone. You choose what '
+                          'gets added.',
+              ),
+            )
+          else ...[
+            SliverToBoxAdapter(child: _buildListHeader(cs)),
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              sliver: SliverList.builder(
+                itemCount: _candidates.length,
+                itemBuilder: (_, i) => _buildCandidate(_candidates[i]),
+              ),
+            ),
+          ],
+        ],
+      ),
+      bottomNavigationBar: _candidates.isEmpty || _scanning
+          ? null
+          : SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (_selected.any((c) => c.category == null))
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Text(
+                          '${_selected.where((c) => c.category == null).length}'
+                          ' without a category. You can choose it later.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: cs.onSurface.withValues(alpha: 0.65),
+                          ),
+                        ),
+                      ),
+                    FilledButton.icon(
+                      onPressed: _selected.isEmpty || _saving
+                          ? null
+                          : _addSelected,
+                      icon: _saving
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.check),
+                      label: Text(
+                        _selected.isEmpty
+                            ? 'Select transactions to add'
+                            : 'Add ${_selected.length} transaction${_selected.length == 1 ? '' : 's'}',
+                      ),
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size.fromHeight(52),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+    );
+  }
+
+  Widget _buildSmsTile() {
+    if (!SmsReaderService.isSupported) {
+      return const _SourceTile(
+        icon: Icons.sms_outlined,
+        title: 'SMS',
+        status: 'Only available on Android',
+      );
+    }
+    return _SourceTile(
+      icon: Icons.sms_outlined,
+      title: 'SMS',
+      status:
+          _smsError ??
+          (_scanning
+              ? 'Checking…'
+              : _smsReady
+              ? '$_smsFound found $_rangeText'
+              : 'Permission needed to read bank SMS'),
+      isError: _smsError != null,
+      actionLabel: _scanning || _smsReady ? null : 'Allow',
+      onAction: _allowSms,
+    );
+  }
+
+  Widget _buildEmailTile() {
+    if (!GmailReaderService.isSupported) {
+      return const _SourceTile(
+        icon: Icons.mail_outline,
+        title: 'Gmail',
+        status: 'Only available on Android',
+      );
+    }
+    return _SourceTile(
+      icon: Icons.mail_outline,
+      title: 'Gmail',
+      status:
+          _emailError ??
+          (_scanning
+              ? 'Checking…'
+              : _emailReady
+              ? '$_emailFound found $_rangeText'
+                    '${_emailTruncated ? ' (newest ${GmailReaderService.maxMessages} emails checked)' : ''}'
+              : 'Connect to read bank emails'),
+      isError: _emailError != null,
+      actionLabel: _scanning || (_emailReady && _emailError == null)
+          ? null
+          : _emailError != null
+          ? 'Reconnect'
+          : 'Connect',
+      onAction: _connectEmail,
+    );
+  }
+
+  Widget _buildListHeader(ColorScheme cs) {
+    final all = _selected.length == _candidates.length;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 8, 12, 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              'These look like transactions (${_candidates.length})',
+              style: TextStyle(
+                fontWeight: FontWeight.w800,
+                color: cs.onSurface,
+              ),
+            ),
+          ),
+          TextButton(
+            onPressed: _saving
+                ? null
+                : () => setState(() {
+                    if (all) {
+                      _selected.clear();
+                    } else {
+                      _selected.addAll(_candidates);
+                    }
+                  }),
+            child: Text(all ? 'Clear' : 'Select all'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String? _accountName(String? id) => id == null
+      ? null
+      : _accounts.where((a) => a.id == id).firstOrNull?.name ??
+            _cards.where((c) => 'card_${c.id}' == id).firstOrNull?.name;
+
+  Widget _buildCandidate(ImportCandidate c) {
+    final cs = Theme.of(context).colorScheme;
+    final selected = _selected.contains(c);
+    final income = c.type == 'income';
+    final muted = cs.onSurface.withValues(alpha: 0.6);
+    final account =
+        _accountName(c.accountId) ??
+        (c.message.last4 != null ? 'A/C ••${c.message.last4}' : 'No account');
+    final warning = c.possibleDuplicate
+        ? 'You may have already added this'
+        : c.message.looksLikeCardPayment
+        ? 'Looks like a card bill payment. Adding it counts as income.'
+        : null;
+
+    return Card(
+      key: ValueKey(c.message.id),
+      margin: const EdgeInsets.only(bottom: 10),
+      elevation: 0,
+      color: selected ? cs.primaryContainer.withValues(alpha: 0.5) : null,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(18),
+        side: BorderSide(
+          color: selected ? cs.primary : cs.outline.withValues(alpha: 0.2),
+        ),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: _saving
+            ? null
+            : () => setState(
+                () => selected ? _selected.remove(c) : _selected.add(c),
+              ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(4, 10, 8, 6),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Checkbox(
+                value: selected,
+                onChanged: _saving
+                    ? null
+                    : (_) => setState(
+                        () => selected ? _selected.remove(c) : _selected.add(c),
+                      ),
+              ),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            c.description,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          '${income ? '+' : '-'}${formatMoney(c.amount, widget.currency)}',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w800,
+                            color: income
+                                ? AppColors.income(context)
+                                : AppColors.expense(context),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '${DateFormat('dd MMM, hh:mm a').format(c.message.date)}'
+                      ' · $account'
+                      ' · ${c.sources.map((s) => s == MessageSource.sms ? 'SMS' : 'Email').join(' + ')}',
+                      style: TextStyle(fontSize: 12, color: muted),
+                    ),
+                    if (warning != null) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        warning,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.warning(context),
+                        ),
+                      ),
+                    ],
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: ActionChip(
+                              visualDensity: VisualDensity.compact,
+                              avatar: Icon(
+                                Icons.sell_outlined,
+                                size: 16,
+                                color: c.category == null ? muted : cs.primary,
+                              ),
+                              label: Text(
+                                c.category == null
+                                    ? 'Category later'
+                                    : [c.category!, ...c.tags].join(' · '),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              onPressed: _saving ? null : () => _askCategory(c),
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Edit',
+                          visualDensity: VisualDensity.compact,
+                          icon: const Icon(Icons.edit_outlined, size: 20),
+                          onPressed: _saving ? null : () => _edit(c),
+                        ),
+                        IconButton(
+                          tooltip: 'Ignore',
+                          visualDensity: VisualDensity.compact,
+                          icon: const Icon(Icons.close, size: 20),
+                          onPressed: _saving ? null : () => _ignore(c),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SourceTile extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String status;
+  final bool isError;
+  final String? actionLabel;
+  final VoidCallback? onAction;
+
+  const _SourceTile({
+    required this.icon,
+    required this.title,
+    required this.status,
+    this.isError = false,
+    this.actionLabel,
+    this.onAction,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return ListTile(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      tileColor: cs.surfaceContainerHighest.withValues(alpha: 0.4),
+      leading: Icon(icon, color: cs.primary),
+      title: Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
+      subtitle: Text(
+        status,
+        style: TextStyle(fontSize: 12, color: isError ? cs.error : null),
+      ),
+      trailing: actionLabel == null
+          ? null
+          : FilledButton.tonal(onPressed: onAction, child: Text(actionLabel!)),
+    );
+  }
+}
+
+class _EditSheet extends StatefulWidget {
+  final ImportCandidate candidate;
+  final String currency;
+  final List<Account> accounts;
+  final List<CreditCard> cards;
+
+  const _EditSheet({
+    required this.candidate,
+    required this.currency,
+    required this.accounts,
+    required this.cards,
+  });
+
+  @override
+  State<_EditSheet> createState() => _EditSheetState();
+}
+
+class _EditSheetState extends State<_EditSheet> {
+  final _formKey = GlobalKey<FormState>();
+  late final _description = TextEditingController(
+    text: widget.candidate.description,
+  );
+  late final _amount = TextEditingController(
+    text: widget.candidate.amount.toStringAsFixed(2),
+  );
+  late String _type = widget.candidate.type;
+  late String? _accountId = widget.candidate.accountId;
+
+  @override
+  void dispose() {
+    _description.dispose();
+    _amount.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    if (!_formKey.currentState!.validate()) return;
+    widget.candidate
+      ..description = _description.text.trim()
+      ..amount = double.parse(_amount.text)
+      ..type = _type
+      ..accountId = _accountId;
+    Navigator.pop(context, true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final last4 = widget.candidate.message.last4;
+    return AppBottomSheetShell(
+      title: 'Edit transaction',
+      footer: FilledButton(
+        onPressed: _save,
+        style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+        child: const Text('Done'),
+      ),
+      child: Form(
+        key: _formKey,
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SegmentedButton<String>(
+                segments: const [
+                  ButtonSegment(value: 'expense', label: Text('Expense')),
+                  ButtonSegment(value: 'income', label: Text('Income')),
+                ],
+                selected: {_type},
+                onSelectionChanged: (v) => setState(() => _type = v.first),
+              ),
+              const SizedBox(height: 16),
+              TextFormField(
+                controller: _description,
+                decoration: const InputDecoration(
+                  labelText: 'Description',
+                  border: OutlineInputBorder(),
+                ),
+                validator: (v) => (v ?? '').trim().isEmpty ? 'Required' : null,
+              ),
+              const SizedBox(height: 16),
+              TextFormField(
+                controller: _amount,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                decoration: InputDecoration(
+                  labelText: 'Amount',
+                  prefixText: widget.currency,
+                  border: const OutlineInputBorder(),
+                ),
+                validator: (v) => (double.tryParse(v ?? '') ?? 0) <= 0
+                    ? 'Enter an amount'
+                    : null,
+              ),
+              const SizedBox(height: 16),
+              DropdownButtonFormField<String?>(
+                initialValue: _accountId,
+                isExpanded: true,
+                decoration: InputDecoration(
+                  labelText: 'Account or card',
+                  helperText: last4 == null
+                      ? 'Its balance is updated when you add this'
+                      : 'Remembered for messages about ••$last4',
+                  border: const OutlineInputBorder(),
+                ),
+                items: [
+                  const DropdownMenuItem(child: Text('No account')),
+                  for (final a in widget.accounts)
+                    DropdownMenuItem(value: a.id, child: Text(a.name)),
+                  for (final c in widget.cards)
+                    DropdownMenuItem(
+                      value: 'card_${c.id}',
+                      child: Text('${c.name} (credit card)'),
+                    ),
+                ],
+                onChanged: (v) => _accountId = v,
+              ),
+              const SizedBox(height: 16),
+              Text(
+                'From ${widget.candidate.message.sender}',
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                widget.candidate.message.snippet,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: cs.onSurface.withValues(alpha: 0.65),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

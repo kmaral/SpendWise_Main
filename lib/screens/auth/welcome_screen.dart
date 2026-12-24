@@ -76,8 +76,8 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                       shape: BoxShape.circle,
                       boxShadow: [
                         BoxShadow(
-                          color: Colors.black.withOpacity(0.1),
-                          blurRadius: 20,
+                          color: Colors.black.withValues(alpha: 0.15),
+                          blurRadius: 24,
                           offset: const Offset(0, 10),
                         ),
                       ],
@@ -92,10 +92,11 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
 
                   // App Title
                   const Text(
-                    'KharchaBook',
+                    'SpendWise',
                     style: TextStyle(
-                      fontSize: 36,
-                      fontWeight: FontWeight.bold,
+                      fontSize: 38,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: -0.5,
                       color: Colors.white,
                     ),
                   ),
@@ -103,8 +104,9 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                   Text(
                     'Smart Finance Tracking',
                     style: TextStyle(
-                      fontSize: 18,
-                      color: Colors.white.withOpacity(0.9),
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.white.withValues(alpha: 0.9),
                     ),
                   ),
                   const SizedBox(height: 60),
@@ -119,8 +121,11 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                   Container(
                     padding: const EdgeInsets.all(24),
                     decoration: BoxDecoration(
-                      color: Colors.white.withOpacity(0.1),
-                      borderRadius: BorderRadius.circular(16),
+                      color: Colors.white.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(24),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.15),
+                      ),
                     ),
                     child: Column(
                       children: [
@@ -161,14 +166,14 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                 style: const TextStyle(
                   color: Colors.white,
                   fontSize: 16,
-                  fontWeight: FontWeight.bold,
+                  fontWeight: FontWeight.w800,
                 ),
               ),
               Text(
                 description,
                 style: TextStyle(
-                  color: Colors.white.withOpacity(0.8),
-                  fontSize: 14,
+                  color: Colors.white.withValues(alpha: 0.8),
+                  fontSize: 13,
                 ),
               ),
             ],

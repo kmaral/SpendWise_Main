@@ -7,6 +7,7 @@ import 'package:timezone/timezone.dart' as tz;
 import 'package:timezone/data/latest_all.dart' as tz;
 
 import '../models/models.dart';
+import '../utils/money_format.dart';
 
 class NotificationService {
   static final FlutterLocalNotificationsPlugin _plugin =
@@ -251,7 +252,7 @@ class NotificationService {
         id: _loansBaseId + i,
         title: '🏦 EMI Due Soon: ${loan.name}',
         body:
-            '$currency${loan.emiAmount.toStringAsFixed(0)} EMI due in $daysBefore day${daysBefore != 1 ? 's' : ''}.',
+            '${formatMoney(loan.emiAmount, currency, decimals: 0)} EMI due in $daysBefore day${daysBefore != 1 ? 's' : ''}.',
         when: _nextDayOfMonth(reminderDay, hour, minute),
         details: _loanDetails,
         repeat: DateTimeComponents.dayOfMonthAndTime,
@@ -279,7 +280,7 @@ class NotificationService {
         id: _cardsBaseId + i,
         title: '💳 Card Payment Due Soon: ${card.name}',
         body:
-            'Payment of $currency${card.outstandingAmount.toStringAsFixed(0)} due in $daysBefore day${daysBefore != 1 ? 's' : ''}.',
+            'Payment of ${formatMoney(card.outstandingAmount, currency, decimals: 0)} due in $daysBefore day${daysBefore != 1 ? 's' : ''}.',
         when: _nextDayOfMonth(reminderDay, hour, minute),
         details: _cardDetails,
         repeat: DateTimeComponents.dayOfMonthAndTime,

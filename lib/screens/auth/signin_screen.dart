@@ -129,7 +129,7 @@ class _SignInScreenState extends State<SignInScreen>
             end: Alignment.bottomRight,
             colors: [
               theme.colorScheme.primary,
-              theme.colorScheme.primary.withOpacity(0.8),
+              theme.colorScheme.primary.withValues(alpha: 0.8),
               theme.colorScheme.secondary,
             ],
             stops: const [0.0, 0.5, 1.0],
@@ -157,7 +157,7 @@ class _SignInScreenState extends State<SignInScreen>
                             shape: BoxShape.circle,
                             boxShadow: [
                               BoxShadow(
-                                color: Colors.black.withOpacity(0.2),
+                                color: Colors.black.withValues(alpha: 0.2),
                                 blurRadius: 30,
                                 offset: const Offset(0, 15),
                                 spreadRadius: -5,
@@ -174,12 +174,12 @@ class _SignInScreenState extends State<SignInScreen>
 
                         // App Name
                         const Text(
-                          'KharchaBook',
+                          'SpendWise',
                           style: TextStyle(
                             fontSize: 42,
-                            fontWeight: FontWeight.bold,
+                            fontWeight: FontWeight.w900,
                             color: Colors.white,
-                            letterSpacing: 1.2,
+                            letterSpacing: -0.5,
                           ),
                         ),
                         const SizedBox(height: 8),
@@ -188,9 +188,10 @@ class _SignInScreenState extends State<SignInScreen>
                         Text(
                           'Smart Finance, Better Future',
                           style: TextStyle(
-                            fontSize: 16,
-                            color: Colors.white.withOpacity(0.9),
-                            letterSpacing: 0.5,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.white.withValues(alpha: 0.9),
+                            letterSpacing: 0.3,
                           ),
                         ),
                       ],
@@ -211,7 +212,7 @@ class _SignInScreenState extends State<SignInScreen>
                           borderRadius: BorderRadius.circular(24),
                           boxShadow: [
                             BoxShadow(
-                              color: Colors.black.withOpacity(0.1),
+                              color: Colors.black.withValues(alpha: 0.1),
                               blurRadius: 30,
                               offset: const Offset(0, 15),
                               spreadRadius: -5,
@@ -296,10 +297,10 @@ class _SignInScreenState extends State<SignInScreen>
                     child: Container(
                       padding: const EdgeInsets.all(24),
                       decoration: BoxDecoration(
-                        color: Colors.white.withOpacity(0.15),
+                        color: Colors.white.withValues(alpha: 0.15),
                         borderRadius: BorderRadius.circular(20),
                         border: Border.all(
-                          color: Colors.white.withOpacity(0.3),
+                          color: Colors.white.withValues(alpha: 0.3),
                           width: 1,
                         ),
                       ),
@@ -352,7 +353,7 @@ class _SignInScreenState extends State<SignInScreen>
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         fontSize: 12,
-                        color: Colors.white.withOpacity(0.7),
+                        color: Colors.white.withValues(alpha: 0.7),
                       ),
                     ),
                   ),
@@ -427,7 +428,7 @@ class _SignInScreenState extends State<SignInScreen>
         style: OutlinedButton.styleFrom(
           foregroundColor: Theme.of(context).colorScheme.primary,
           side: BorderSide(
-            color: Theme.of(context).colorScheme.primary.withOpacity(0.5),
+            color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.5),
             width: 2,
           ),
           shape: RoundedRectangleBorder(
@@ -462,7 +463,7 @@ class _SignInScreenState extends State<SignInScreen>
         Container(
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
-            color: Colors.white.withOpacity(0.2),
+            color: Colors.white.withValues(alpha: 0.2),
             borderRadius: BorderRadius.circular(12),
           ),
           child: Icon(icon, color: Colors.white, size: 24),
@@ -485,7 +486,7 @@ class _SignInScreenState extends State<SignInScreen>
                 description,
                 style: TextStyle(
                   fontSize: 13,
-                  color: Colors.white.withOpacity(0.8),
+                  color: Colors.white.withValues(alpha: 0.8),
                 ),
               ),
             ],
