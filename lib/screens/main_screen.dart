@@ -12,7 +12,6 @@ import 'dashboard/dashboard_skeleton.dart';
 import 'loans/loans_screens.dart';
 import 'payment_methods/payment_methods_screens.dart';
 import 'reports/reports_screen.dart';
-import 'transactions/bulk_update_screen.dart';
 import 'transactions/transactions_screens.dart';
 import 'upi/upi_reports_screen.dart';
 import 'dashboard/net_worth_screen.dart';
@@ -370,21 +369,6 @@ class _MainScreenState extends State<MainScreen> {
     );
   }
 
-  Future<void> _openBulkUpdate() async {
-    if (AuthService.currentGroupId != null &&
-        !await checkPermissionWithFeedback(context, 'editTransactions')) {
-      return;
-    }
-    if (!mounted) return;
-    await Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => BulkUpdateScreen(currency: widget.currency),
-      ),
-    );
-    _loadData();
-  }
-
   Future<void> _openMessageImport() async {
     // Group admins can switch SMS import off for members.
     if (AuthService.currentGroupId != null &&
@@ -523,14 +507,6 @@ class _MainScreenState extends State<MainScreen> {
                   onTap: () {
                     Navigator.pop(context);
                     _openMessageImport();
-                  },
-                ),
-                _MoreMenuItem(
-                  icon: Icons.edit_note,
-                  label: 'Bulk\nUpdate',
-                  onTap: () {
-                    Navigator.pop(context);
-                    _openBulkUpdate();
                   },
                 ),
                 _MoreMenuItem(
