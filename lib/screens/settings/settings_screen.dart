@@ -10,6 +10,9 @@ import '../auth/security_screens.dart';
 import 'customization_settings.dart';
 import 'message_import_settings_card.dart';
 import '../../theme/app_colors.dart';
+import '../../widgets/app_logo.dart';
+import '../../widgets/brand_logo.dart';
+import '../../widgets/soft_panel.dart';
 
 class SettingsScreen extends StatefulWidget {
   final String currency;
@@ -388,7 +391,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Settings'),
+        title: const LogoTitle('Settings'),
         elevation: 0,
         flexibleSpace: Container(
           decoration: BoxDecoration(
@@ -399,33 +402,52 @@ class _SettingsScreenState extends State<SettingsScreen> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          Text(
-            'Customize your app preferences',
-            style: TextStyle(color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6), fontSize: 14),
-          ),
-          const SizedBox(height: 24),
-
           // Appearance Section
           _buildSectionCard(
             icon: Icons.brightness_6,
             title: 'Appearance',
             subtitle: 'Customize the look and feel',
             children: [
-              _buildSettingTile(
-                title: 'Theme',
-                subtitle: 'Select your preferred theme',
-                value: _themeMode == ThemeMode.system
-                    ? 'System'
-                    : _themeMode == ThemeMode.dark
-                    ? 'Dark'
-                    : 'Light',
-                onTap: _pickTheme,
+              const Text(
+                'Theme',
+                style: TextStyle(fontWeight: FontWeight.w500),
               ),
               const SizedBox(height: 8),
-              const CustomizationSettings(),
+              SizedBox(
+                width: double.infinity,
+                child: SegmentedButton<ThemeMode>(
+                  showSelectedIcon: false,
+                  segments: const [
+                    ButtonSegment(
+                      value: ThemeMode.system,
+                      label: FittedBox(child: Text('System')),
+                    ),
+                    ButtonSegment(
+                      value: ThemeMode.light,
+                      label: FittedBox(child: Text('Light')),
+                    ),
+                    ButtonSegment(
+                      value: ThemeMode.dark,
+                      label: FittedBox(child: Text('Dark')),
+                    ),
+                  ],
+                  selected: {_themeMode},
+                  onSelectionChanged: (v) => _setTheme(v.first),
+                ),
+              ),
+              const SizedBox(height: 16),
+              const CustomizationSettings(pages: false),
             ],
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 12),
+
+          _buildSectionCard(
+            icon: Icons.view_day_outlined,
+            title: 'Pages',
+            subtitle: 'Where the app and its pages open',
+            children: const [CustomizationSettings(look: false)],
+          ),
+          const SizedBox(height: 12),
 
           // Security Section
           _buildSectionCard(
@@ -462,10 +484,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const SizedBox(height: 16),
 
           _buildSectionCard(
-            icon: Icons.mark_email_unread_outlined,
-            title: 'Import from messages',
-            subtitle: 'You confirm every transaction before it is added',
-            children: const [MessageImportSwitches()],
+            icon: Icons.sms_outlined,
+            title: 'Import from SMS',
+            subtitle: 'New bank SMS are added once a day',
+            children: const [MessageImportSwitch(), SmsAutoSyncSettings()],
           ),
           const SizedBox(height: 16),
 
@@ -788,18 +810,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           Center(
             child: Column(
               children: [
-                Container(
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    gradient: HeaderColors.gradientOf(context),
-                    shape: BoxShape.circle,
-                  ),
-                  child: const Icon(
-                    Icons.account_balance_wallet,
-                    size: 30,
-                    color: Colors.white,
-                  ),
-                ),
+                const AppLogo(size: 64),
                 const SizedBox(height: 12),
                 const Text(
                   'SpendWise',
@@ -830,90 +841,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
-  Future<void> _pickTheme() async {
-    final cs = Theme.of(context).colorScheme;
-    final result = await showModalBottomSheet<ThemeMode>(
-      context: context,
-      showDragHandle: true,
-      builder: (context) {
-        return SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
-                child: Text(
-                  'Select Theme',
-                  style: Theme.of(context).textTheme.titleLarge,
-                ),
-              ),
-              _themeOption(
-                ThemeMode.system,
-                Icons.brightness_auto,
-                'System',
-                'Follow your device setting',
-                cs,
-              ),
-              _themeOption(
-                ThemeMode.light,
-                Icons.light_mode,
-                'Light',
-                'Bright theme for daytime',
-                cs,
-              ),
-              _themeOption(
-                ThemeMode.dark,
-                Icons.dark_mode,
-                'Dark',
-                'Dim theme for low light',
-                cs,
-              ),
-              const SizedBox(height: 8),
-            ],
-          ),
-        );
-      },
-    );
-    if (result != null) {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setInt('themeMode', result.index);
-      if (!mounted) return;
-      setState(() => _themeMode = result);
-      widget.onSettingsChanged?.call();
-    }
-  }
-
-  Widget _themeOption(
-    ThemeMode mode,
-    IconData icon,
-    String title,
-    String subtitle,
-    ColorScheme cs,
-  ) {
-    final selected = _themeMode == mode;
-    return ListTile(
-      leading: Container(
-        padding: const EdgeInsets.all(8),
-        decoration: BoxDecoration(
-          color: selected ? cs.primaryContainer : cs.surfaceContainerHighest,
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: Icon(icon, color: selected ? cs.primary : cs.onSurfaceVariant),
-      ),
-      title: Text(
-        title,
-        style: TextStyle(
-          fontWeight: selected ? FontWeight.bold : FontWeight.w500,
-        ),
-      ),
-      subtitle: Text(subtitle, style: const TextStyle(fontSize: 12)),
-      trailing: selected
-          ? Icon(Icons.check_circle, color: cs.primary)
-          : Icon(Icons.circle_outlined,
-              color: cs.onSurface.withValues(alpha: 0.3)),
-      onTap: () => Navigator.pop(context, mode),
-    );
+  Future<void> _setTheme(ThemeMode mode) async {
+    setState(() => _themeMode = mode);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt('themeMode', mode.index);
+    widget.onSettingsChanged?.call();
   }
 
   Widget _buildSectionCard({
@@ -923,7 +855,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     required List<Widget> children,
   }) {
     final cs = Theme.of(context).colorScheme;
-    return Card(
+    return SoftPanel(
+      margin: EdgeInsets.zero,
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
@@ -931,74 +864,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
           children: [
             Row(
               children: [
-                Container(
-                  padding: const EdgeInsets.all(7),
-                  decoration: BoxDecoration(
-                    color: cs.primaryContainer,
-                    borderRadius: BorderRadius.circular(9),
-                  ),
-                  child: Icon(icon, size: 18, color: cs.primary),
-                ),
-                const SizedBox(width: 10),
-                Text(
-                  title,
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.bold,
+                BrandLogo(null, icon: icon, color: cs.primary, size: 40),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      Text(subtitle, style: fadedText(context)),
+                    ],
                   ),
                 ),
               ],
-            ),
-            const SizedBox(height: 4),
-            Padding(
-              padding: const EdgeInsets.only(left: 2),
-              child: Text(
-                subtitle,
-                style: TextStyle(
-                  fontSize: 12,
-                  color: cs.onSurface.withValues(alpha: 0.55),
-                ),
-              ),
             ),
             const SizedBox(height: 12),
             ...children,
           ],
         ),
       ),
-    );
-  }
-
-  Widget _buildSettingTile({
-    required String title,
-    required String subtitle,
-    required String value,
-    required VoidCallback onTap,
-  }) {
-    return ListTile(
-      contentPadding: EdgeInsets.zero,
-      title: Text(title, style: const TextStyle(fontWeight: FontWeight.w500)),
-      subtitle: Text(
-        subtitle,
-        style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6)),
-      ),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            value,
-            style: TextStyle(
-              color: Theme.of(context).colorScheme.primary,
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-          const SizedBox(width: 4),
-          Icon(
-            Icons.arrow_drop_down,
-            color: Theme.of(context).colorScheme.primary,
-          ),
-        ],
-      ),
-      onTap: onTap,
     );
   }
 

@@ -1,39 +1,65 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show ValueListenable, ValueNotifier;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/data_manager.dart';
 import '../models/models.dart';
 import '../utils/uncategorized.dart';
+import 'sms_reader_service.dart';
 import 'transaction_balance_service.dart';
 import 'transaction_message_parser.dart';
 
-/// The user's on/off choices for reading each source.
+/// Whether to read bank SMS. The choice is saved; the permission is Android's
+/// and can be taken away in the phone settings, so both must agree.
 class MessageImportSettings {
   MessageImportSettings._();
 
   static const _smsKey = 'importFromSms';
-  static const _emailKey = 'importFromEmail';
+  static final _smsOn = ValueNotifier(false);
+
+  /// Switched on and permitted, as of the last [refreshSms]. Every page shows
+  /// this one value, so they can't disagree.
+  static ValueListenable<bool> get smsOn => _smsOn;
 
   /// Null until the user has made a choice.
   static Future<bool?> smsEnabled() async =>
       (await SharedPreferences.getInstance()).getBool(_smsKey);
-  static Future<bool> emailEnabled() async =>
-      (await SharedPreferences.getInstance()).getBool(_emailKey) ?? false;
 
-  static Future<void> setSmsEnabled(bool value) async =>
-      (await SharedPreferences.getInstance()).setBool(_smsKey, value);
-  static Future<void> setEmailEnabled(bool value) async =>
-      (await SharedPreferences.getInstance()).setBool(_emailKey, value);
+  static Future<void> setSmsEnabled(bool value) async {
+    await (await SharedPreferences.getInstance()).setBool(_smsKey, value);
+    await refreshSms();
+  }
+
+  /// Checks the permission again. If it was given without a choice being
+  /// saved, saves it as on.
+  static Future<bool> refreshSms() async {
+    final permitted = await SmsReaderService.hasPermission();
+    final prefs = await SharedPreferences.getInstance();
+    if (permitted && prefs.getBool(_smsKey) == null) {
+      await prefs.setBool(_smsKey, true);
+    }
+    return _smsOn.value = permitted && prefs.getBool(_smsKey)!;
+  }
+
+  /// Asks for the permission and saves the choice, unless the user said no.
+  /// When Android no longer asks, it's saved for once they allow SMS in the
+  /// phone settings.
+  static Future<SmsAccess> allowSms() async {
+    final access = await SmsReaderService.requestPermission();
+    if (access == SmsAccess.granted || access == SmsAccess.permanentlyDenied) {
+      await setSmsEnabled(true);
+    }
+    return access;
+  }
 }
 
 /// A transaction found in a message, waiting for the user to confirm it.
 class ImportCandidate {
   final ParsedMessage message;
 
-  /// Every message describing this transaction (e.g. the SMS and the email).
+  /// Every message describing this transaction.
   final Set<String> messageIds;
-  final Set<MessageSource> sources;
 
   String description;
   double amount;
@@ -56,7 +82,6 @@ class ImportCandidate {
 
   ImportCandidate(this.message)
     : messageIds = {message.id},
-      sources = {message.source},
       description =
           message.merchant ??
           (message.type == 'income' ? 'Money received' : 'Payment'),
@@ -164,49 +189,33 @@ class MessageImportService {
     String type,
   ) => categories
       .where(
-        (c) => c.type == type && c.name.toLowerCase() == name?.toLowerCase(),
+        (c) => c.isFor(type) && c.name.toLowerCase() == name?.toLowerCase(),
       )
       .firstOrNull;
 
   /// Collapses alerts about the same transaction, newest first. Two messages
-  /// are the same transaction if they share a reference number, or one is an
-  /// SMS and the other an email within 15 minutes. Two similar SMS stay
-  /// separate: they can be two genuine payments.
+  /// are the same transaction if they share a reference number. Two that are
+  /// only similar stay separate: they can be two genuine payments.
   static List<ImportCandidate> mergeMessages(List<ParsedMessage> messages) {
     final result = <ImportCandidate>[];
-    final sorted = [...messages]
-      ..sort((a, b) {
-        final bySource = a.source.index.compareTo(b.source.index);
-        return bySource != 0 ? bySource : a.date.compareTo(b.date);
-      });
+    final sorted = [...messages]..sort((a, b) => a.date.compareTo(b.date));
     for (final m in sorted) {
       final match = result.where((c) {
         final o = c.message;
-        if (o.type != m.type || (o.amount - m.amount).abs() >= 0.005) {
-          return false;
-        }
-        if (o.reference != null && m.reference != null) {
-          return o.reference == m.reference;
-        }
-        if (o.last4 != null && m.last4 != null && !_sameEnding(o.last4!, m.last4!)) {
-          return false;
-        }
-        return !c.sources.contains(m.source) &&
-            o.date.difference(m.date).abs() <= const Duration(minutes: 15);
+        return o.type == m.type &&
+            (o.amount - m.amount).abs() < 0.005 &&
+            o.reference != null &&
+            o.reference == m.reference;
       }).firstOrNull;
       if (match == null) {
         result.add(ImportCandidate(m));
       } else {
         match.messageIds.add(m.id);
-        match.sources.add(m.source);
       }
     }
     return result..sort((a, b) => b.message.date.compareTo(a.message.date));
   }
 
-  // Banks show 3 to 6 digits, so compare only the digits both have.
-  static bool _sameEnding(String a, String b) =>
-      a.endsWith(b) || b.endsWith(a);
 
   static Map<String, String> _knownAccounts(
     List<Account> accounts,
@@ -292,7 +301,7 @@ class MessageImportService {
           date: c.message.date,
           upiId: c.message.upiId,
           notes: [
-            'Imported from ${c.sources.map((s) => s == MessageSource.sms ? 'SMS' : 'email').join(' and ')}',
+            'Imported from SMS',
             if (c.message.last4 != null) 'A/C ••${c.message.last4}',
             if (c.message.reference != null) 'Ref ${c.message.reference}',
           ].join(' · '),

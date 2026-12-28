@@ -13,7 +13,7 @@ final day = DateTime.now();
 
 ParsedMessage message(
   String id, {
-  MessageSource source = MessageSource.sms,
+
   double amount = 500,
   String? reference,
   String? last4 = '1234',
@@ -21,7 +21,7 @@ ParsedMessage message(
   int minute = 0,
 }) => ParsedMessage(
   id: id,
-  source: source,
+
   sender: 'BANK',
   date: day.add(Duration(minutes: minute)),
   amount: amount,
@@ -60,9 +60,7 @@ void main() {
   test('merges alerts for one payment, keeps separate payments', () {
     int count(List<ParsedMessage> m) =>
         MessageImportService.mergeMessages(m).length;
-    const email = MessageSource.email;
-    expect(count([message('1'), message('2', source: email, minute: 5)]), 1);
-    expect(count([message('1'), message('2', source: email, minute: 60)]), 2);
+
     expect(count([message('1'), message('2', minute: 1)]), 2);
     expect(
       count([message('1', reference: 'r'), message('2', reference: 'r')]),
@@ -71,7 +69,7 @@ void main() {
     expect(
       count([
         message('1', reference: 'r'),
-        message('2', source: email, reference: 's'),
+        message('2', reference: 's'),
       ]),
       2,
     );
@@ -79,8 +77,8 @@ void main() {
 
   test('imports once and updates account and card balances', () async {
     final messages = [
-      message('1'),
-      message('2', source: MessageSource.email, minute: 3),
+      message('1', reference: 'r'),
+      message('2', reference: 'r', minute: 3),
       message('3', amount: 250, last4: '4321', merchant: 'SHELL PETROL'),
     ];
     final found = await MessageImportService.buildCandidates(messages);
@@ -101,7 +99,7 @@ void main() {
     expect((card.outstandingAmount, card.availableLimit), (1250, 8750));
 
     expect(await MessageImportService.buildCandidates(messages), isEmpty);
-    // The email alone is still recognised as already imported.
+    // The second alert alone is still recognised as already imported.
     expect(await MessageImportService.buildCandidates([messages[1]]), isEmpty);
     expect((await MessageImportService.addConfirmed(found)).added, 0);
     expect((await DataManager.getAccounts()).single.balance, 500);
@@ -176,20 +174,22 @@ void main() {
         const MaterialApp(home: MessageImportScreen(currency: '₹')),
       );
       await tester.pumpAndSettle();
-      expect(find.text('These look like transactions (2)'), findsOneWidget);
+      expect(find.text('New transactions (2)'), findsOneWidget);
       expect(find.text('Category later'), findsOneWidget);
 
       // One month at a time.
       await tester.tap(find.byTooltip('Previous month'));
       await tester.pumpAndSettle();
-      expect(find.text('These look like transactions (1)'), findsOneWidget);
-      expect(find.textContaining('1 found in '), findsOneWidget);
+      expect(find.text('New transactions (1)'), findsOneWidget);
+      expect(find.textContaining('1 new in '), findsOneWidget);
       expect(find.text('SHELL PETROL'), findsNothing);
       await tester.tap(find.byTooltip('Next month'));
       await tester.pumpAndSettle();
-      expect(find.text('2 found this month'), findsOneWidget);
-      expect(find.text('These look like transactions (2)'), findsOneWidget);
-      expect(find.text('Connect'), findsOneWidget);
+      expect(find.textContaining('2 new this month'), findsOneWidget);
+      expect(find.text('New transactions (2)'), findsOneWidget);
+      // The permission given on the way in is saved, and Settings knows.
+      expect(await MessageImportSettings.smsEnabled(), isTrue);
+      expect(MessageImportSettings.smsOn.value, isTrue);
       expect(await DataManager.getTransactions(), isEmpty);
 
       await tester.ensureVisible(find.text('SHELL PETROL'));
@@ -250,6 +250,11 @@ void main() {
       expect(find.textContaining('needs a category'), findsNothing);
       expect(find.text('ZOMATO'), findsOneWidget);
 
+      // The message below covers the last row until it goes.
+      await tester.pump(const Duration(seconds: 10));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byTooltip('Edit'));
+      await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Edit'));
       await tester.pumpAndSettle();
       expect(find.text('Edit transaction'), findsOneWidget);

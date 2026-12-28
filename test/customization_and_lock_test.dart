@@ -67,7 +67,9 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: buildAppTheme(Brightness.light),
-        home: const Scaffold(body: CustomizationSettings()),
+        home: const Scaffold(
+          body: SingleChildScrollView(child: CustomizationSettings()),
+        ),
       ),
     );
     await tester.tap(find.text('Forest'));

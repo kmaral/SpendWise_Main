@@ -16,6 +16,18 @@ class Transaction {
   String? groupId; // Group this transaction belongs to
   List<String> additionalCategories; // Stored name of [tags]
 
+  /// Paid towards a loan on top of its EMIs, so all of it comes off the loan.
+  bool extraPayment;
+
+  /// The loan this pays, as "loan_" and its id: where a transfer goes, or what
+  /// anything else is booked on.
+  String? get paidLoanId => loanPaidBy(type, accountId, toAccountId);
+
+  static String? loanPaidBy(String type, String? from, String? to) {
+    final id = type == 'transfer' ? to : from;
+    return id != null && id.startsWith('loan_') ? id : null;
+  }
+
   /// Free-form labels under [category], without blanks or repeats.
   List<String> get tags => {
     for (final tag in additionalCategories)
@@ -56,6 +68,7 @@ class Transaction {
     this.profileId,
     this.groupId,
     List<String>? additionalCategories,
+    this.extraPayment = false,
   }) : type = normalizeType(type),
        additionalCategories = additionalCategories ?? [],
        createdAt = createdAt ?? DateTime.now(),
@@ -82,6 +95,7 @@ class Transaction {
     'profileId': profileId,
     'groupId': groupId,
     if (additionalCategories.isNotEmpty) 'additionalCategories': additionalCategories,
+    if (extraPayment) 'extraPayment': true,
   };
 
   factory Transaction.fromJson(Map<String, dynamic> json) {
@@ -135,6 +149,7 @@ class Transaction {
           ?.map((e) => e.toString())
           .where((e) => e.isNotEmpty)
           .toList(),
+      extraPayment: json['extraPayment'] == true,
     );
   }
 
@@ -170,6 +185,7 @@ class Transaction {
       profileId: profileId ?? this.profileId,
       groupId: groupId ?? this.groupId,
       additionalCategories: additionalCategories ?? this.additionalCategories,
+      extraPayment: extraPayment,
     );
   }
 }

@@ -1,19 +1,30 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../models/models.dart';
 import '../../theme/app_colors.dart';
+import '../../widgets/online_store.dart';
+import '../../widgets/app_logo.dart';
+import '../../widgets/brand_logo.dart';
 import '../../widgets/gradient_hero_card.dart';
 import '../../widgets/period_navigator.dart';
+import '../../theme/app_customization.dart';
 import 'net_worth_screen.dart';
+import '../../utils/budget.dart';
 import '../../utils/money_format.dart';
 import '../../utils/online_orders.dart';
 import '../../utils/period.dart';
 import '../../utils/uncategorized.dart';
+import '../cards/cards_screens.dart';
+import '../budget/budget_screen.dart';
 import '../categories/uncategorized_screen.dart';
+import '../investments/investment_groups.dart';
+import '../investments/investments_screen.dart';
+import '../loans/loans_screens.dart';
 import '../online/online_orders_screen.dart';
+import '../transactions/transaction_group_screen.dart';
+import '../upi/upi_reports_screen.dart';
 
 // ─── Widget config ────────────────────────────────────────────────────────────
 
@@ -29,32 +40,49 @@ class _WCfg {
   Map<String, dynamic> toJson() => {'id': id, 'visible': visible};
 }
 
+/// What a new dashboard shows, in this order. The rest wait in Customize until
+/// someone adds them.
 List<_WCfg> _defaultCfg() => [
   _WCfg('monthly_summary', 'Income & Expense', Icons.calendar_today_outlined),
+  _WCfg('online_orders', 'Online Orders', Icons.shopping_bag_outlined),
+  _WCfg('upi_breakdown', 'UPI', Icons.qr_code_scanner),
+  _WCfg(
+    'spending_by_category',
+    'Spending & Budget',
+    Icons.pie_chart_rounded,
+    visible: false,
+  ),
   _WCfg(
     'account_balance',
     'Account Balance & Net Worth',
     Icons.account_balance_wallet,
+    visible: false,
   ),
-  _WCfg('assets_liabilities', 'Assets & Liabilities', Icons.savings),
-  _WCfg('investments', 'Investments', Icons.show_chart),
-  _WCfg('loans_cards', 'Loans & Credit Cards', Icons.credit_card),
-  _WCfg('upi_summary', 'UPI Summary', Icons.qr_code_scanner),
-  _WCfg('online_orders', 'Online Orders', Icons.shopping_bag_outlined),
   _WCfg(
-    'spending_by_category',
-    'Spending by Category',
-    Icons.pie_chart_rounded,
+    'assets_liabilities',
+    'Assets & Liabilities',
+    Icons.savings,
+    visible: false,
   ),
-  _WCfg('budget_overview', 'Budget Overview', Icons.track_changes),
   _WCfg(
-    'upi_breakdown',
-    'UPI Breakdown',
-    Icons.account_balance_wallet_outlined,
+    'loans_cards',
+    'Loans & Credit Cards',
+    Icons.credit_card,
+    visible: false,
   ),
+  _WCfg('investments', 'Investments', Icons.show_chart, visible: false),
 ];
 
 const _kDashPrefs = 'dashboard_widget_order';
+
+/// "1 order", "2 orders".
+String _counted(int n, String what) => '$n $what${n == 1 ? '' : 's'}';
+
+/// Sections that are now part of another one, for layouts saved with them.
+const _mergedInto = {
+  'upi_summary': 'upi_breakdown',
+  'budget_overview': 'spending_by_category',
+};
 
 // ─── DashboardScreen ──────────────────────────────────────────────────────────
 
@@ -71,6 +99,12 @@ class DashboardScreen extends StatefulWidget {
   /// Called after a page opened from here may have changed transactions.
   final VoidCallback? onChanged;
 
+  /// Shows the accounts tab.
+  final VoidCallback? onOpenAccounts;
+
+  /// Shows the category report of a period.
+  final ValueChanged<Period>? onOpenCategories;
+
   const DashboardScreen({
     super.key,
     required this.transactions,
@@ -82,6 +116,8 @@ class DashboardScreen extends StatefulWidget {
     required this.investments,
     required this.currency,
     this.onChanged,
+    this.onOpenAccounts,
+    this.onOpenCategories,
   });
 
   @override
@@ -89,6 +125,9 @@ class DashboardScreen extends StatefulWidget {
 }
 
 class _DashboardScreenState extends State<DashboardScreen> with PeriodPage {
+  @override
+  PeriodArea get periodArea => PeriodArea.dashboard;
+
   List<_WCfg> _widgets = _defaultCfg();
 
   @override
@@ -107,17 +146,19 @@ class _DashboardScreenState extends State<DashboardScreen> with PeriodPage {
     final loaded = <_WCfg>[];
 
     for (final item in raw) {
-      final id = item['id'] as String;
       final visible = item['visible'] as bool? ?? true;
-      final match = defaults.firstWhere(
-        (d) => d.id == id,
-        orElse: () => _WCfg(id, id, Icons.widgets),
-      );
-      match.visible = visible;
-      loaded.add(match);
+      final id = _mergedInto[item['id']] ?? item['id'];
+      final section = defaults.where((d) => d.id == id).firstOrNull;
+      if (section == null) continue;
+      if (loaded.contains(section)) {
+        section.visible |= visible;
+        continue;
+      }
+      section.visible = visible;
+      loaded.add(section);
     }
     for (final d in defaults) {
-      if (!loaded.any((w) => w.id == d.id)) loaded.add(d);
+      if (!loaded.contains(d)) loaded.add(d);
     }
 
     if (mounted) setState(() => _widgets = loaded);
@@ -143,74 +184,6 @@ class _DashboardScreenState extends State<DashboardScreen> with PeriodPage {
     final expense = monthTrans
         .where((t) => t.type == 'expense')
         .fold(0.0, (sum, t) => sum + t.amount);
-
-    // Tags don't count here: every expense belongs to one category.
-    final categorySpending = <String, double>{};
-    final categoryTransactionCount = <String, int>{};
-    for (var t in monthTrans.where((t) => t.type == 'expense')) {
-      final c = t.category.isEmpty ? kUncategorized : t.category;
-      categorySpending[c] = (categorySpending[c] ?? 0) + t.amount;
-      categoryTransactionCount[c] = (categoryTransactionCount[c] ?? 0) + 1;
-    }
-    final sortedCategories = categorySpending.entries.toList()
-      ..sort((a, b) => b.value.compareTo(a.value));
-
-    final upiPaymentMethods = widget.paymentMethods
-        .where((m) => m.type == 'upi')
-        .toList();
-    final upiTransactionsMonth = monthTrans
-        .where(
-          (t) =>
-              t.paymentMethodId != null &&
-              upiPaymentMethods.any((m) => m.id == t.paymentMethodId),
-        )
-        .toList();
-    final upiIncomeMonth = upiTransactionsMonth
-        .where((t) => t.type == 'income')
-        .fold(0.0, (s, t) => s + t.amount);
-    final upiExpenseMonth = upiTransactionsMonth
-        .where((t) => t.type == 'expense')
-        .fold(0.0, (s, t) => s + t.amount);
-
-    final upiTransactionsAll = widget.transactions
-        .where(
-          (t) =>
-              t.paymentMethodId != null &&
-              upiPaymentMethods.any((m) => m.id == t.paymentMethodId),
-        )
-        .toList();
-    final upiIncomeAll = upiTransactionsAll
-        .where((t) => t.type == 'income')
-        .fold(0.0, (s, t) => s + t.amount);
-    final upiExpenseAll = upiTransactionsAll
-        .where((t) => t.type == 'expense')
-        .fold(0.0, (s, t) => s + t.amount);
-
-    final upiBreakdown = <String, Map<String, dynamic>>{};
-    for (var t in upiTransactionsMonth) {
-      final method = upiPaymentMethods.firstWhere(
-        (m) => m.id == t.paymentMethodId,
-        orElse: () => PaymentMethod(id: '', name: 'Unknown', type: 'upi'),
-      );
-      upiBreakdown.putIfAbsent(
-        method.name,
-        () => {
-          'income': 0.0,
-          'expense': 0.0,
-          'count': 0,
-          'upiId': method.upiId,
-        },
-      );
-      if (t.type == 'income') {
-        upiBreakdown[method.name]!['income'] =
-            (upiBreakdown[method.name]!['income'] as double) + t.amount;
-      } else {
-        upiBreakdown[method.name]!['expense'] =
-            (upiBreakdown[method.name]!['expense'] as double) + t.amount;
-      }
-      upiBreakdown[method.name]!['count'] =
-          (upiBreakdown[method.name]!['count'] as int) + 1;
-    }
 
     final activeCreditCards = widget.creditCards
         .where((c) => c.isActive)
@@ -267,37 +240,14 @@ class _DashboardScreenState extends State<DashboardScreen> with PeriodPage {
             activeCreditCards,
             totalCreditLimit,
           );
-        case 'upi_summary':
-          return _buildUpiSummaryRow(
-            context,
-            upiIncomeAll,
-            upiExpenseAll,
-            upiTransactionsAll,
-          );
         case 'spending_by_category':
-          return _buildSpendingByCategory(
-            context,
-            sortedCategories,
-            expense,
-            categoryTransactionCount,
-            monthTrans,
-          );
-        case 'budget_overview':
-          return _buildBudgetOverview(context);
+          return _buildSpending(context, expense);
         case 'online_orders':
           return _buildOnlineOrders(context);
         case 'investments':
-          if (widget.investments.isEmpty) return const SizedBox.shrink();
-          return _buildInvestmentsWidget(context, widget.investments);
+          return _buildInvestments(context);
         case 'upi_breakdown':
-          if (upiTransactionsMonth.isEmpty) return const SizedBox.shrink();
-          return _buildUpiBreakdown(
-            context,
-            upiIncomeMonth,
-            upiExpenseMonth,
-            upiTransactionsMonth,
-            upiBreakdown,
-          );
+          return _buildUpi(context);
         default:
           return const SizedBox.shrink();
       }
@@ -312,10 +262,11 @@ class _DashboardScreenState extends State<DashboardScreen> with PeriodPage {
         PeriodNavigator(
           selected: period,
           onChanged: setPeriod,
-          trailing: IconButton.filledTonal(
+          trailing: IconButton(
             tooltip: 'Customize dashboard',
             onPressed: () => _openCustomize(context),
-            icon: const Icon(Icons.dashboard_customize, size: 18),
+            color: Theme.of(context).colorScheme.primary,
+            icon: const Icon(Icons.dashboard_customize_outlined, size: 22),
           ),
         ),
         Expanded(
@@ -323,12 +274,13 @@ class _DashboardScreenState extends State<DashboardScreen> with PeriodPage {
             child: CustomScrollView(
               slivers: [
                 SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                  // Room for the Add button below the last section.
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
                   sliver: SliverList(
                     delegate: SliverChildBuilderDelegate(
                       (context, i) => Padding(
                         padding: EdgeInsets.only(
-                          bottom: i < visible.length - 1 ? 16 : 0,
+                          bottom: i < visible.length - 1 ? 12 : 0,
                         ),
                         child: widgetFor(visible[i].id),
                       ),
@@ -359,6 +311,53 @@ class _DashboardScreenState extends State<DashboardScreen> with PeriodPage {
     );
   }
 
+  // ── what a tap opens ────────────────────────────────────────────────────────
+
+  Future<void> _open(Widget page) async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute<void>(builder: (_) => page),
+    );
+    widget.onChanged?.call();
+  }
+
+  /// The transactions behind a number: those of [during], or of all time,
+  /// that [belongs] picks.
+  void _openTransactions(
+    String title,
+    bool Function(Transaction) belongs, {
+    Period? during,
+    IconData icon = Icons.receipt_long,
+    Color? color,
+    String? brand,
+    Widget? logo,
+  }) => _open(
+    TransactionGroupScreen(
+      title: title,
+      periodLabel: during?.label ?? 'All time',
+      transactions: widget.transactions,
+      belongs: (t) => (during?.contains(t.date) ?? true) && belongs(t),
+      categories: widget.categories,
+      currency: widget.currency,
+      icon: icon,
+      color: color,
+      brand: brand,
+      logo: logo,
+      onChanged: widget.onChanged,
+    ),
+  );
+
+  void _openNetWorth() => _open(
+    NetWorthScreen(
+      accounts: widget.accounts,
+      investments: widget.investments,
+      loans: widget.loans,
+      creditCards: widget.creditCards,
+      currency: widget.currency,
+      onChanged: widget.onChanged,
+    ),
+  );
+
   // ── widget builders ─────────────────────────────────────────────────────────
 
   Widget _buildMonthlySummary(
@@ -367,67 +366,105 @@ class _DashboardScreenState extends State<DashboardScreen> with PeriodPage {
     double expense,
   ) {
     final balance = income - expense;
-    return GradientHeroCard(
-      label: period.label.toUpperCase(),
-      icon: Icons.calendar_today_outlined,
+    Widget stat(IconData icon, String label, double amount, String type) =>
+        Expanded(
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => _openTransactions(
+              label,
+              (t) => t.type == type,
+              during: period,
+              icon: icon,
+            ),
+            child: _buildHeroStat(icon, label, amount),
+          ),
+        );
+    final card = GradientHeroCard(
+      label: 'Balance',
+      padding: const EdgeInsets.all(20),
+      glow: false,
+      trailing: Icon(
+        Icons.chevron_right,
+        size: 20,
+        color: Colors.white.withValues(alpha: 0.85),
+      ),
+      bottom: income > 0 ? _buildSpentOfIncome(expense / income) : null,
       amount: FittedBox(
         fit: BoxFit.scaleDown,
         alignment: Alignment.centerLeft,
         child: Text(
-          '${balance >= 0 ? '' : '-'}${formatMoney(balance.abs(), widget.currency)}',
+          '${balance >= 0 ? '' : '-'}${formatMoney(balance.abs(), widget.currency, decimals: 0)}',
         ),
       ),
       footer: [
-        Expanded(
-          child: _buildHeroStat(Icons.arrow_downward_rounded, 'Income', income),
-        ),
-        Container(
-          width: 1,
-          height: 30,
-          color: Colors.white.withValues(alpha: 0.2),
-        ),
-        Expanded(
-          child: _buildHeroStat(Icons.arrow_upward_rounded, 'Expense', expense),
-        ),
+        stat(Icons.arrow_downward_rounded, 'Income', income, 'income'),
+        const SizedBox(width: 16),
+        stat(Icons.arrow_upward_rounded, 'Expense', expense, 'expense'),
       ],
+    );
+    return GestureDetector(
+      onTap: () =>
+          _openTransactions('Transactions', (_) => true, during: period),
+      child: card,
     );
   }
 
+  Widget _buildSpentOfIncome(double spent) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      LinearProgressIndicator(
+        value: spent.clamp(0, 1),
+        minHeight: 6,
+        color: Colors.white,
+        backgroundColor: Colors.white.withValues(alpha: 0.25),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      const SizedBox(height: 6),
+      Text(
+        spent > 1
+            ? 'You spent more than you earned'
+            : '${(spent * 100).round()}% of your income spent',
+        style: TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+          color: Colors.white.withValues(alpha: 0.9),
+        ),
+      ),
+    ],
+  );
+
   Widget _buildHeroStat(IconData icon, String label, double amount) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(icon, size: 12, color: Colors.white.withValues(alpha: 0.8)),
-              const SizedBox(width: 4),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                  color: Colors.white.withValues(alpha: 0.8),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 4),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: Text(
-              formatMoney(amount, widget.currency, decimals: 0),
-              style: const TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w800,
-                color: Colors.white,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Icon(icon, size: 12, color: Colors.white.withValues(alpha: 0.8)),
+            const SizedBox(width: 4),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: Colors.white.withValues(alpha: 0.8),
               ),
             ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Text(
+            formatMoney(amount, widget.currency, decimals: 0),
+            style: const TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w800,
+              color: Colors.white,
+            ),
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 
@@ -437,36 +474,24 @@ class _DashboardScreenState extends State<DashboardScreen> with PeriodPage {
     double assets,
     double liabilities,
   ) {
-    return IntrinsicHeight(
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Expanded(
-            child: _buildFinancialCard(
-              context,
-              'Account Balance',
-              balance,
-              Icons.account_balance_wallet,
-              const Color(0xFF3B82F6),
-              widget.currency,
-              subtitle:
-                  '${widget.accounts.length} account${widget.accounts.length == 1 ? '' : 's'}',
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: _buildFinancialCard(
-              context,
-              'Net Worth',
-              assets - liabilities,
-              Icons.trending_up,
-              assets - liabilities >= 0
-                  ? AppColors.income(context)
-                  : AppColors.expense(context),
-              widget.currency,
-            ),
-          ),
-        ],
+    return _buildPairCard(
+      context,
+      _Figure(
+        label: 'Account Balance',
+        amount: formatMoney(balance, widget.currency, decimals: 0),
+        icon: Icons.account_balance_wallet,
+        color: Theme.of(context).colorScheme.primary,
+        subtitle: _counted(widget.accounts.length, 'account'),
+        onTap: widget.onOpenAccounts,
+      ),
+      _Figure(
+        label: 'Net Worth',
+        amount: formatMoney(assets - liabilities, widget.currency, decimals: 0),
+        icon: Icons.trending_up,
+        color: Theme.of(context).colorScheme.primary,
+        amountColor: assets < liabilities ? AppColors.expense(context) : null,
+        subtitle: 'Assets less liabilities',
+        onTap: _openNetWorth,
       ),
     );
   }
@@ -476,54 +501,46 @@ class _DashboardScreenState extends State<DashboardScreen> with PeriodPage {
     double assets,
     double liabilities,
   ) {
-    void openNetWorth() => Navigator.push(
+    final green = AppColors.income(context), red = AppColors.expense(context);
+    // Overdrawn accounts can make the assets negative.
+    final own = (assets < 0 ? 0 : assets).round(), owe = liabilities.round();
+    return _buildPairCard(
       context,
-      MaterialPageRoute(
-        builder: (_) => NetWorthScreen(
-          accounts: widget.accounts,
-          investments: widget.investments,
-          loans: widget.loans,
-          creditCards: widget.creditCards,
-          currency: widget.currency,
-        ),
+      _Figure(
+        label: 'Total Assets',
+        amount: formatMoney(assets, widget.currency, decimals: 0),
+        icon: Icons.savings,
+        color: green,
+        subtitle: 'What you own',
+        onTap: _openNetWorth,
       ),
-    );
-
-    return IntrinsicHeight(
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Expanded(
-            child: GestureDetector(
-              onTap: openNetWorth,
-              child: _buildFinancialCard(
-                context,
-                'Total Assets',
-                assets,
-                Icons.savings,
-                AppColors.income(context),
-                widget.currency,
-                subtitle: 'Tap for details',
-              ),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: GestureDetector(
-              onTap: openNetWorth,
-              child: _buildFinancialCard(
-                context,
-                'Total Liabilities',
-                liabilities,
-                Icons.warning_rounded,
-                AppColors.expense(context),
-                widget.currency,
-                subtitle: 'Tap for details',
-              ),
-            ),
-          ),
-        ],
+      _Figure(
+        label: 'Total Liabilities',
+        amount: formatMoney(liabilities, widget.currency, decimals: 0),
+        icon: Icons.request_page_outlined,
+        color: red,
+        subtitle: 'What you owe',
+        onTap: _openNetWorth,
       ),
+      bottom: own + owe <= 0
+          ? null
+          : Row(
+              spacing: 2,
+              children: [
+                for (final (part, color) in [(own, green), (owe, red)])
+                  if (part > 0)
+                    Expanded(
+                      flex: part,
+                      child: Container(
+                        height: 6,
+                        decoration: BoxDecoration(
+                          color: color,
+                          borderRadius: BorderRadius.circular(3),
+                        ),
+                      ),
+                    ),
+              ],
+            ),
     );
   }
 
@@ -535,403 +552,329 @@ class _DashboardScreenState extends State<DashboardScreen> with PeriodPage {
     List<CreditCard> activeCards,
     double creditLimit,
   ) {
-    return IntrinsicHeight(
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Expanded(
-            child: _buildFinancialCard(
-              context,
-              'Active Loans',
-              loanAmount,
-              Icons.request_quote,
-              AppColors.warning(context),
-              widget.currency,
-              subtitle:
-                  '${activeLoans.length} loan${activeLoans.length == 1 ? '' : 's'}',
-            ),
+    return _buildPairCard(
+      context,
+      _Figure(
+        label: 'Active Loans',
+        amount: formatMoney(loanAmount, widget.currency, decimals: 0),
+        icon: Icons.request_quote,
+        color: AppColors.warning(context),
+        subtitle: _counted(activeLoans.length, 'loan'),
+        onTap: () => _open(
+          LoansScreen(
+            loans: widget.loans,
+            currency: widget.currency,
+            onChanged: () => widget.onChanged?.call(),
           ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: _buildFinancialCard(
-              context,
-              'Credit Cards',
-              creditUsed,
-              Icons.credit_card,
-              const Color(0xFF9C27B0),
-              widget.currency,
-              subtitle: '${activeCards.length} cards',
-              secondaryAmount: creditLimit,
-            ),
+        ),
+      ),
+      _Figure(
+        label: 'Credit Cards',
+        amount: formatMoney(creditUsed, widget.currency, decimals: 0),
+        icon: Icons.credit_card,
+        color: AppColors.warning(context),
+        subtitle: [
+          _counted(activeCards.length, 'card'),
+          if (creditLimit > 0)
+            '${(creditUsed / creditLimit * 100).round()}% of limit',
+        ].join(' • '),
+        onTap: () => _open(
+          CreditCardsScreen(
+            cards: widget.creditCards,
+            currency: widget.currency,
+            onChanged: () => widget.onChanged?.call(),
           ),
-        ],
+        ),
       ),
     );
   }
 
-  Widget _buildUpiSummaryRow(
+  /// Two figures that belong together, side by side in one card.
+  Widget _buildPairCard(
     BuildContext context,
-    double upiIncomeAll,
-    double upiExpenseAll,
-    List<Transaction> upiTransactionsAll,
-  ) {
-    return Row(
+    _Figure left,
+    _Figure right, {
+    Widget? bottom,
+  }) => _card(
+    context,
+    Column(
       children: [
-        Expanded(
-          child: _buildFinancialCard(
-            context,
-            'UPI Transactions',
-            upiIncomeAll + upiExpenseAll,
-            Icons.qr_code_scanner,
-            const Color(0xFF8B5CF6),
-            widget.currency,
-            subtitle: '${upiTransactionsAll.length} transactions',
+        IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(child: left),
+              VerticalDivider(
+                width: 1,
+                indent: 16,
+                endIndent: 16,
+                color: Theme.of(
+                  context,
+                ).colorScheme.outline.withValues(alpha: 0.2),
+              ),
+              Expanded(child: right),
+            ],
           ),
         ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: _buildFinancialCard(
-            context,
-            'UPI Net',
-            upiIncomeAll - upiExpenseAll,
-            Icons.account_balance_wallet_outlined,
-            upiIncomeAll - upiExpenseAll >= 0
-                ? AppColors.income(context)
-                : AppColors.expense(context),
-            widget.currency,
-            subtitle:
-                '↑${formatMoney(upiIncomeAll, widget.currency, decimals: 0)} ↓${formatMoney(upiExpenseAll, widget.currency, decimals: 0)}',
+        if (bottom != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            child: bottom,
           ),
+      ],
+    ),
+  );
+
+  Widget _card(BuildContext context, Widget child) => Card(
+    margin: EdgeInsets.zero,
+    elevation: 0,
+    clipBehavior: Clip.antiAlias,
+    color: Theme.of(context).colorScheme.surfaceContainerHighest,
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+    child: child,
+  );
+
+  /// Where the money went, a line for each of the biggest categories. Those
+  /// over their budget come first.
+  Widget _buildSpending(BuildContext context, double expense) {
+    // A day or week shows how its whole month is doing.
+    final whole = period.budgetMonths == null
+        ? period.withUnit(PeriodUnit.month)
+        : period;
+    // Tags don't count here: every expense belongs to one category.
+    Map<String, double> spentIn(Period during) {
+      final spent = <String, double>{};
+      for (final t in widget.transactions) {
+        if (t.type != 'expense' || !during.contains(t.date)) continue;
+        final name = t.category.isEmpty ? kUncategorized : t.category;
+        spent[name] = (spent[name] ?? 0) + t.amount;
+      }
+      return spent;
+    }
+
+    final spent = spentIn(period);
+    final uses = <String, BudgetUse>{
+      for (final c in widget.categories)
+        if (!c.isIncome)
+          c.name: ?budgetUse(c, period, widget.transactions),
+    };
+    bool isOver(String name) =>
+        (uses[name]?.spent ?? 0) > (uses[name]?.limit ?? double.infinity);
+    final names = {...spent.keys, ...uses.keys.where(isOver)}.toList()
+      ..sort((a, b) {
+        if (isOver(a) != isOver(b)) return isOver(a) ? -1 : 1;
+        return (spent[b] ?? 0).compareTo(spent[a] ?? 0);
+      });
+    final over = names.where(isOver).length;
+    String money(double v) => formatMoney(v, widget.currency, decimals: 0);
+
+    _BriefLine line(String name) {
+      final category = widget.categories.firstWhere(
+        (c) => c.name == name,
+        orElse: () => Category(
+          id: '0',
+          name: name,
+          icon: 'Category',
+          color: '#607D8B',
+          iconCode: 0xe3af,
+          colorValue: 0xFF607D8B,
         ),
+      );
+      final amount = spent[name] ?? 0, use = uses[name];
+      final elsewhere = use != null && use.period != period;
+      return _BriefLine(
+        name: name,
+        leading: CategoryLogo.small(category),
+        color: category.colorData,
+        text: use == null || elsewhere
+            ? money(amount)
+            : '${money(amount)} / ${money(use.limit)}',
+        used: use == null ? null : use.spent / use.limit,
+        note: elsewhere
+            ? '${money(use.spent)} of ${money(use.limit)} in ${use.period.label}'
+            : null,
+        onTap: () => name == kUncategorized
+            ? _open(UncategorizedScreen(currency: widget.currency))
+            : _openTransactions(
+                name,
+                (t) => t.type == 'expense' && t.category == name,
+                during: amount > 0 ? period : use?.period ?? period,
+                logo: CategoryLogo(category),
+                color: category.colorData,
+              ),
+      );
+    }
+
+    final limit = BudgetPlans.limit(whole);
+    final inAll = whole == period
+        ? expense
+        : spentIn(whole).values.fold(0.0, (a, b) => a + b);
+    return _buildBriefCard(
+      context,
+      title: 'Spending & Budget',
+      icon: Icons.pie_chart_rounded,
+      subtitle: [
+        spent.isEmpty
+            ? 'No expenses ${period.inWords}'
+            : '${spent.length} ${spent.length == 1 ? 'category' : 'categories'}',
+        if (over > 0) '$over over budget',
+      ].join(' • '),
+      amount: spent.isEmpty ? null : expense,
+      onTap: () => widget.onOpenCategories?.call(period),
+      lines: [
+        if (limit != null)
+          _BriefLine(
+            name: 'Budget',
+            icon: Icons.donut_large_outlined,
+            color: Theme.of(context).colorScheme.primary,
+            text: '${money(inAll)} / ${money(limit)}',
+            used: inAll / limit,
+            note: whole == period ? null : 'In ${whole.label}',
+            onTap: () => _open(
+              BudgetScreen(currency: widget.currency, period: period),
+            ),
+          ),
+        for (final name in names.take(5)) line(name),
       ],
     );
   }
 
-  Widget _buildSpendingByCategory(
-    BuildContext context,
-    List<MapEntry<String, double>> sortedCategories,
-    double expense,
-    Map<String, int> categoryTransactionCount,
-    List<Transaction> monthTrans,
-  ) {
-    return Card(
-      elevation: 0,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(20),
-        side: BorderSide(
-          color: Theme.of(context).colorScheme.outline.withValues(alpha: 0.2),
+  Widget _buildOnlineOrders(BuildContext context) {
+    final data = OnlineSpending.during(widget.transactions, period);
+    return _buildBriefCard(
+      context,
+      title: 'Online Orders',
+      icon: Icons.shopping_bag_outlined,
+      subtitle: data.orders == 0
+          ? 'No orders ${period.inWords}'
+          : _counted(data.orders, 'order'),
+      amount: data.orders == 0 ? null : data.spent,
+      onTap: () => _open(
+        OnlineOrdersScreen(
+          currency: widget.currency,
+          transactions: widget.transactions,
+          categories: widget.categories,
+          period: period,
         ),
       ),
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      colors: [
-                        AppColors.expense(context),
-                        AppColors.expense(context).withValues(alpha: 0.8),
-                      ],
-                    ),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: const Icon(
-                    Icons.pie_chart_rounded,
-                    color: Colors.white,
-                    size: 20,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Spending by Category',
-                        style: Theme.of(context).textTheme.titleMedium
-                            ?.copyWith(fontWeight: FontWeight.bold),
-                      ),
-                      Text(
-                        '${period.label} • ${sortedCategories.length} ${sortedCategories.length == 1 ? 'category' : 'categories'}',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: Theme.of(
-                            context,
-                          ).colorScheme.onSurface.withValues(alpha: 0.6),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 6,
-                  ),
-                  decoration: BoxDecoration(
-                    color: AppColors.expense(context).withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Text(
-                    formatMoney(expense, widget.currency, decimals: 0),
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.bold,
-                      color: AppColors.expense(context),
-                    ),
-                  ),
-                ),
-              ],
+      lines: [
+        for (final s in data.stores.where((s) => s.orders > 0).take(3))
+          _BriefLine(
+            name: s.store.name,
+            leading: StoreLogo.small(s.store),
+            count: _counted(s.orders, 'order'),
+            text: formatMoney(s.spent, widget.currency, decimals: 0),
+            onTap: () => _openTransactions(
+              s.store.name,
+              (t) => t.type == 'expense' && OnlineStores.of(t) == s.store,
+              during: period,
+              logo: StoreLogo(s.store),
             ),
-            const SizedBox(height: 20),
-            if (sortedCategories.isEmpty)
-              Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(20),
-                  child: Column(
-                    children: [
-                      Icon(
-                        Icons.shopping_cart_outlined,
-                        size: 48,
-                        color: Theme.of(
-                          context,
-                        ).colorScheme.onSurface.withValues(alpha: 0.4),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        'No expenses ${period.inWords}',
-                        style: TextStyle(
-                          color: Theme.of(
-                            context,
-                          ).colorScheme.onSurface.withValues(alpha: 0.6),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              )
-            else
-              ...sortedCategories.map((e) {
-                final cat = widget.categories.firstWhere(
-                  (c) => c.name == e.key,
-                  orElse: () => Category(
-                    id: '0',
-                    name: e.key,
-                    icon: 'Category',
-                    color: '#607D8B',
-                    iconCode: 0xe3af,
-                    colorValue: 0xFF607D8B,
-                  ),
-                );
-                final pct = expense > 0 ? (e.value / expense * 100) : 0;
-                final txnCount = categoryTransactionCount[e.key] ?? 0;
-                final categoryTransactions = monthTrans
-                    .where(
-                      (t) =>
-                          t.category == e.key && t.type == 'expense',
-                    )
-                    .toList();
-
-                return InkWell(
-                  onTap: () async {
-                    if (e.key == kUncategorized) {
-                      await Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) =>
-                              UncategorizedScreen(currency: widget.currency),
-                        ),
-                      );
-                      widget.onChanged?.call();
-                      return;
-                    }
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (context) => CategoryTransactionsScreen(
-                          categoryName: e.key,
-                          transactions: categoryTransactions,
-                          category: cat,
-                          currency: widget.currency,
-                          periodLabel: period.label,
-                        ),
-                      ),
-                    );
-                  },
-                  borderRadius: BorderRadius.circular(16),
-                  child: Container(
-                    margin: const EdgeInsets.only(bottom: 16),
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: cat.colorData.withValues(alpha: 0.05),
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(
-                        color: cat.colorData.withValues(alpha: 0.2),
-                        width: 1,
-                      ),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.all(8),
-                              decoration: BoxDecoration(
-                                color: cat.colorData.withValues(alpha: 0.2),
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: Icon(
-                                cat.iconData,
-                                color: cat.colorData,
-                                size: 20,
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    cat.name,
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 15,
-                                    ),
-                                  ),
-                                  Text(
-                                    '$txnCount transaction${txnCount != 1 ? 's' : ''}',
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      color: Theme.of(context)
-                                          .colorScheme
-                                          .onSurface
-                                          .withValues(alpha: 0.6),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.end,
-                              children: [
-                                Text(
-                                  formatMoney(
-                                    e.value,
-                                    widget.currency,
-                                    decimals: 0,
-                                  ),
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 16,
-                                    color: cat.colorData,
-                                  ),
-                                ),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 6,
-                                    vertical: 2,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: cat.colorData.withValues(alpha: 0.2),
-                                    borderRadius: BorderRadius.circular(8),
-                                  ),
-                                  child: Text(
-                                    '${pct.toStringAsFixed(1)}%',
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.bold,
-                                      color: cat.colorData,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(8),
-                          child: LinearProgressIndicator(
-                            value: pct / 100,
-                            backgroundColor: cat.colorData.withValues(
-                              alpha: 0.1,
-                            ),
-                            valueColor: AlwaysStoppedAnimation<Color>(
-                              cat.colorData,
-                            ),
-                            minHeight: 8,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              }),
-          ],
-        ),
-      ),
+          ),
+      ],
     );
   }
 
-  Widget _buildOnlineOrders(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final data = OnlineSpending.during(widget.transactions, period);
-    return Card(
-      elevation: 0,
-      clipBehavior: Clip.antiAlias,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(20),
-        side: BorderSide(color: cs.outline.withValues(alpha: 0.2)),
+  /// UPI spending in brief; UPI Reports has the rest.
+  Widget _buildUpi(BuildContext context) {
+    final apps = {
+      for (final m in widget.paymentMethods)
+        if (m.type == 'upi') m.id: m.name,
+    };
+    final brands = {
+      for (final m in widget.paymentMethods)
+        if (m.type == 'upi') m.name: Brands.ofMethod(m, accounts: widget.accounts),
+    };
+    final spent = <String, double>{};
+    final payments = <String, int>{};
+    for (final t in widget.transactions) {
+      final app = apps[t.paymentMethodId];
+      if (app == null || t.type != 'expense' || !period.contains(t.date)) {
+        continue;
+      }
+      payments[app] = (payments[app] ?? 0) + 1;
+      spent[app] = (spent[app] ?? 0) + t.amount;
+    }
+    final count = payments.values.fold(0, (s, n) => s + n);
+    final most = spent.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    return _buildBriefCard(
+      context,
+      title: 'UPI',
+      icon: Icons.qr_code_scanner,
+      subtitle: count == 0
+          ? 'No UPI payments ${period.inWords}'
+          : _counted(count, 'payment'),
+      amount: count == 0 ? null : spent.values.fold(0.0, (s, v) => s! + v),
+      onTap: () => _open(
+        UpiReportsScreen(
+          transactions: widget.transactions,
+          currency: widget.currency,
+          paymentMethods: widget.paymentMethods,
+          categories: widget.categories,
+          period: period,
+          onChanged: widget.onChanged,
+        ),
       ),
-      child: InkWell(
-        onTap: () async {
-          await Navigator.push(
-            context,
-            MaterialPageRoute<void>(
-              builder: (_) => OnlineOrdersScreen(currency: widget.currency),
+      lines: [
+        for (final MapEntry(key: app, value: amount) in most.take(3))
+          _BriefLine(
+            name: app,
+            leading: BrandLogo.small(
+              brands[app],
+              icon: Icons.qr_code,
+              color: Theme.of(context).colorScheme.primary,
             ),
-          );
-          widget.onChanged?.call();
-        },
+            count: _counted(payments[app]!, 'payment'),
+            text: formatMoney(amount, widget.currency, decimals: 0),
+            onTap: () => _openTransactions(
+              app,
+              (t) => t.type == 'expense' && apps[t.paymentMethodId] == app,
+              during: period,
+              icon: Icons.qr_code_scanner,
+              brand: brands[app],
+            ),
+          ),
+      ],
+    );
+  }
+
+  /// A total and what it is mostly made of, a line each. Tapping it
+  /// opens the page with the details.
+  Widget _buildBriefCard(
+    BuildContext context, {
+    required String title,
+    required IconData icon,
+    required String subtitle,
+    required double? amount,
+    required VoidCallback onTap,
+    required List<_BriefLine> lines,
+  }) {
+    final cs = Theme.of(context).colorScheme;
+    return _card(
+      context,
+      InkWell(
+        onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.all(20),
+          padding: const EdgeInsets.all(16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
                 children: [
-                  Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: cs.primary.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Icon(
-                      Icons.shopping_bag_outlined,
-                      color: cs.primary,
-                      size: 20,
-                    ),
-                  ),
+                  _IconTile(icon, cs.primary),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Online Orders',
+                          title,
                           style: Theme.of(context).textTheme.titleMedium
                               ?.copyWith(fontWeight: FontWeight.bold),
                         ),
                         Text(
-                          data.orders == 0
-                              ? 'No orders ${period.inWords}'
-                              : '${period.label} • ${data.orders} order${data.orders == 1 ? '' : 's'}',
+                          subtitle,
                           style: TextStyle(
                             fontSize: 12,
                             color: cs.onSurface.withValues(alpha: 0.6),
@@ -940,9 +883,9 @@ class _DashboardScreenState extends State<DashboardScreen> with PeriodPage {
                       ],
                     ),
                   ),
-                  if (data.orders > 0)
+                  if (amount != null)
                     Text(
-                      formatMoney(data.spent, widget.currency, decimals: 0),
+                      formatMoney(amount, widget.currency, decimals: 0),
                       style: const TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.w800,
@@ -954,31 +897,10 @@ class _DashboardScreenState extends State<DashboardScreen> with PeriodPage {
                   ),
                 ],
               ),
-              if (data.orders > 0) const SizedBox(height: 8),
-              for (final s in data.stores.where((s) => s.orders > 0).take(3))
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Row(
-                    children: [
-                      Icon(
-                        s.store.kind.icon,
-                        size: 16,
-                        color: cs.onSurface.withValues(alpha: 0.6),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          s.store.name,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      Text(
-                        formatMoney(s.spent, widget.currency, decimals: 0),
-                        style: const TextStyle(fontWeight: FontWeight.w600),
-                      ),
-                    ],
-                  ),
-                ),
+              if (lines.isNotEmpty) const SizedBox(height: 4),
+              for (final line in lines)
+                // Level with the title.
+                Padding(padding: const EdgeInsets.only(left: 48), child: line),
             ],
           ),
         ),
@@ -986,726 +908,222 @@ class _DashboardScreenState extends State<DashboardScreen> with PeriodPage {
     );
   }
 
-  /// Budgets are per month, so a day or week shows how its whole month is
-  /// doing and a year is measured against twelve budgets.
-  Widget _buildBudgetOverview(BuildContext context) {
-    final yearly = period.unit == PeriodUnit.year;
-    final budgetPeriod = yearly ? period : period.withUnit(PeriodUnit.month);
-    final categorySpending = <String, double>{};
-    for (final t in widget.transactions) {
-      if (t.type != 'expense' || !budgetPeriod.contains(t.date)) continue;
-      categorySpending[t.category] =
-          (categorySpending[t.category] ?? 0) + t.amount;
-    }
-    final budgeted = widget.categories
-        .where((c) => c.budgetLimit != null)
-        .toList();
-    if (budgeted.isEmpty) return const SizedBox.shrink();
-    return Card(
-      elevation: 0,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(20),
-        side: BorderSide(
-          color: Theme.of(context).colorScheme.outline.withValues(alpha: 0.2),
-        ),
-      ),
+  /// What the investments are worth in all, and each kind of them.
+  Widget _buildInvestments(BuildContext context) {
+    final all = widget.investments;
+    final value = all.fold(0.0, (s, i) => s + i.currentValue);
+    final invested = all.fold(0.0, (s, i) => s + i.investedAmount);
+    final gain = value - invested;
+    final kinds = InvestmentGroup.of(all, InvestmentGrouping.type);
+    return _buildBriefCard(
+      context,
+      title: 'Investments',
+      icon: Icons.show_chart,
+      subtitle: [
+        all.isEmpty ? 'None added yet' : _counted(all.length, 'investment'),
+        if (invested > 0)
+          '${gain >= 0 ? '+' : ''}${(gain / invested * 100).toStringAsFixed(1)}%',
+      ].join(' • '),
+      amount: all.isEmpty ? null : value,
+      onTap: () => _openInvestments(),
+      lines: [
+        for (final kind in kinds)
+          _BriefLine(
+            name: kind.titleOrMissing,
+            count: '${kind.items.length}',
+            icon: InvestmentMeta.of(kind.items.first.type).icon,
+            color: InvestmentMeta.of(kind.items.first.type).color,
+            text: formatMoney(kind.value, widget.currency, decimals: 0),
+            onTap: () => _openInvestments(kind.items.first.type),
+          ),
+      ],
+    );
+  }
+
+  void _openInvestments([String? type]) => _open(
+    InvestmentsScreen(
+      currency: widget.currency,
+      type: type,
+      investments: widget.investments,
+    ),
+  );
+}
+
+class _IconTile extends StatelessWidget {
+  final IconData icon;
+  final Color color;
+
+  const _IconTile(this.icon, this.color);
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.all(8),
+    decoration: BoxDecoration(
+      color: color.withValues(alpha: 0.12),
+      borderRadius: BorderRadius.circular(12),
+    ),
+    child: Icon(icon, color: color, size: 20),
+  );
+}
+
+/// One amount on the dashboard, with what it is.
+class _Figure extends StatelessWidget {
+  final String label;
+  final String amount;
+  final IconData icon;
+  final Color color;
+  final Color? amountColor;
+  final String subtitle;
+  final VoidCallback? onTap;
+
+  const _Figure({
+    required this.label,
+    required this.amount,
+    required this.icon,
+    required this.color,
+    required this.subtitle,
+    required this.onTap,
+    this.amountColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return InkWell(
+      onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Budget Overview',
-              style: Theme.of(
-                context,
-              ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
-            ),
-            Text(
-              yearly
-                  ? '${budgetPeriod.label} • 12 monthly budgets'
-                  : budgetPeriod.label,
-              style: TextStyle(
-                fontSize: 12,
-                color: Theme.of(
-                  context,
-                ).colorScheme.onSurface.withValues(alpha: 0.6),
-              ),
-            ),
-            const SizedBox(height: 16),
-            ...budgeted.map((cat) {
-              final spent = categorySpending[cat.name] ?? 0;
-              final budget = cat.budgetLimit! * (yearly ? 12 : 1);
-              final pct = (spent / budget * 100).clamp(0, 100);
-              return Padding(
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(cat.name),
-                        Text(
-                          '${formatMoney(spent, widget.currency, decimals: 0)} / ${formatMoney(budget, widget.currency, decimals: 0)}',
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    LinearProgressIndicator(
-                      value: pct / 100,
-                      backgroundColor: Theme.of(
-                        context,
-                      ).colorScheme.surfaceContainerHighest,
-                      color: pct > 90
-                          ? AppColors.expense(context)
-                          : pct > 70
-                          ? AppColors.warning(context)
-                          : AppColors.income(context),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                  ],
-                ),
-              );
-            }),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildUpiBreakdown(
-    BuildContext context,
-    double upiIncomeMonth,
-    double upiExpenseMonth,
-    List<Transaction> upiTransactionsMonth,
-    Map<String, Map<String, dynamic>> upiBreakdown,
-  ) {
-    return Card(
-      elevation: 0,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-      child: Container(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            colors: [
-              const Color(0xFF8B5CF6).withValues(alpha: 0.1),
-              const Color(0xFF3B82F6).withValues(alpha: 0.1),
-            ],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-          ),
-          borderRadius: BorderRadius.circular(20),
-        ),
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    gradient: const LinearGradient(
-                      colors: [Color(0xFF8B5CF6), Color(0xFF7C3AED)],
-                    ),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: const Icon(
-                    Icons.account_balance_wallet,
-                    color: Colors.white,
-                    size: 20,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Text(
-                  'UPI Breakdown',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                const Spacer(),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 4,
-                  ),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF8B5CF6).withValues(alpha: 0.2),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Text(
-                    '${upiTransactionsMonth.length} txns',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.bold,
-                      color: Color(0xFF8B5CF6),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            Row(
-              children: [
-                Expanded(
-                  child: _buildUpiStat(
-                    'Income',
-                    upiIncomeMonth,
-                    AppColors.income(context),
-                    context,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _buildUpiStat(
-                    'Expense',
-                    upiExpenseMonth,
-                    AppColors.expense(context),
-                    context,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _buildUpiStat(
-                    'Net',
-                    upiIncomeMonth - upiExpenseMonth,
-                    Theme.of(context).colorScheme.primary,
-                    context,
-                  ),
-                ),
-              ],
-            ),
-            if (upiBreakdown.isNotEmpty) ...[
-              const SizedBox(height: 16),
-              const Divider(),
-              const SizedBox(height: 12),
-              Text(
-                'UPI Apps',
-                style: Theme.of(
-                  context,
-                ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold),
-              ),
-              const SizedBox(height: 12),
-              ...upiBreakdown.entries.map((entry) {
-                final inc = entry.value['income'] as double;
-                final exp = entry.value['expense'] as double;
-                final count = entry.value['count'] as int;
-                final upiId = entry.value['upiId'] as String?;
-                final total = inc + exp;
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: Theme.of(
-                        context,
-                      ).colorScheme.surface.withValues(alpha: 0.5),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(
-                        color: const Color(0xFF8B5CF6).withValues(alpha: 0.3),
-                      ),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            const Icon(
-                              Icons.qr_code,
-                              size: 16,
-                              color: Color(0xFF4CAF50),
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    entry.key,
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 14,
-                                    ),
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                  if (upiId != null)
-                                    Text(
-                                      upiId,
-                                      style: TextStyle(
-                                        fontSize: 10,
-                                        color: Theme.of(context)
-                                            .colorScheme
-                                            .onSurface
-                                            .withValues(alpha: 0.6),
-                                      ),
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                ],
-                              ),
-                            ),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 2,
-                              ),
-                              decoration: BoxDecoration(
-                                color: const Color(
-                                  0xFF8B5CF6,
-                                ).withValues(alpha: 0.2),
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: Text(
-                                '$count txns',
-                                style: const TextStyle(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.bold,
-                                  color: Color(0xFF8B5CF6),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text(
-                              'Total',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: Theme.of(
-                                  context,
-                                ).colorScheme.onSurface.withValues(alpha: 0.6),
-                              ),
-                            ),
-                            Text(
-                              formatMoney(total, widget.currency, decimals: 0),
-                              style: const TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.bold,
-                                color: Color(0xFF8B5CF6),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 4),
-                        Row(
-                          children: [
-                            if (inc > 0)
-                              Text(
-                                '↓ ${formatMoney(inc, widget.currency, decimals: 0)}',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  color: AppColors.income(context),
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            if (inc > 0 && exp > 0) const SizedBox(width: 12),
-                            if (exp > 0)
-                              Text(
-                                '↑ ${formatMoney(exp, widget.currency, decimals: 0)}',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  color: AppColors.expense(context),
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              }),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-
-  // ── Investments widget ────────────────────────────────────────────────────────
-
-  Widget _buildInvestmentsWidget(
-    BuildContext context,
-    List<Investment> investments,
-  ) {
-    final totalInvested = investments.fold(0.0, (s, i) => s + i.investedAmount);
-    final totalCurrent = investments.fold(0.0, (s, i) => s + i.currentValue);
-    final gain = totalCurrent - totalInvested;
-    final gainPct = totalInvested > 0 ? gain / totalInvested * 100 : 0.0;
-    final gainColor = gain >= 0
-        ? AppColors.income(context)
-        : AppColors.expense(context);
-
-    // Top 3 by current value
-    final top = List<Investment>.from(investments)
-      ..sort((a, b) => b.currentValue.compareTo(a.currentValue));
-
-    return Card(
-      elevation: 0,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-      child: Container(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            colors: [
-              const Color(0xFF6366F1).withValues(alpha: 0.12),
-              const Color(0xFF8B5CF6).withValues(alpha: 0.08),
-            ],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-          ),
-          borderRadius: BorderRadius.circular(20),
-        ),
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // Header
-            Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    gradient: const LinearGradient(
-                      colors: [Color(0xFF6366F1), Color(0xFF8B5CF6)],
-                    ),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: const Icon(
-                    Icons.show_chart,
-                    color: Colors.white,
-                    size: 20,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Text(
-                  'Investments',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                const Spacer(),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 4,
-                  ),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF6366F1).withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Text(
-                    '${investments.length} holdings',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.bold,
-                      color: Color(0xFF6366F1),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 14),
-            // Summary row
-            Row(
-              children: [
-                Expanded(
-                  child: _buildUpiStat(
-                    'Invested',
-                    totalInvested,
-                    const Color(0xFF6366F1),
-                    context,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _buildUpiStat(
-                    'Current',
-                    totalCurrent,
-                    const Color(0xFF3B82F6),
-                    context,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: gainColor.withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(
-                        color: gainColor.withValues(alpha: 0.3),
-                        width: 2,
-                      ),
-                    ),
-                    child: Column(
-                      children: [
-                        Text(
-                          'Gain/Loss',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: gainColor.withValues(alpha: 0.8),
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          '${gain >= 0 ? '+' : ''}${formatMoney(gain, widget.currency, decimals: 0)}',
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.bold,
-                            color: gainColor,
-                          ),
-                        ),
-                        Text(
-                          '${gainPct >= 0 ? '+' : ''}${gainPct.toStringAsFixed(1)}%',
-                          style: TextStyle(fontSize: 10, color: gainColor),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            // Top holdings
-            if (top.isNotEmpty) ...[
-              const SizedBox(height: 16),
-              const Divider(),
-              const SizedBox(height: 8),
-              Text(
-                'Top Holdings',
-                style: Theme.of(
-                  context,
-                ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold),
-              ),
-              const SizedBox(height: 10),
-              ...top.take(3).map((inv) {
-                final iGain = inv.currentValue - inv.investedAmount;
-                final iColor = iGain >= 0
-                    ? AppColors.income(context)
-                    : AppColors.expense(context);
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: Theme.of(
-                        context,
-                      ).colorScheme.surface.withValues(alpha: 0.5),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(
-                        color: const Color(0xFF6366F1).withValues(alpha: 0.25),
-                      ),
-                    ),
-                    child: Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.all(6),
-                          decoration: BoxDecoration(
-                            color: const Color(
-                              0xFF6366F1,
-                            ).withValues(alpha: 0.12),
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: const Icon(
-                            Icons.auto_graph,
-                            size: 14,
-                            color: Color(0xFF6366F1),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                inv.name,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 13,
-                                ),
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              Text(
-                                Investment.typeLabel(inv.type),
-                                style: TextStyle(
-                                  fontSize: 10,
-                                  color: Theme.of(context).colorScheme.onSurface
-                                      .withValues(alpha: 0.6),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [
-                            Text(
-                              formatMoney(
-                                inv.currentValue,
-                                widget.currency,
-                                decimals: 0,
-                              ),
-                              style: const TextStyle(
-                                fontWeight: FontWeight.bold,
-                                fontSize: 13,
-                              ),
-                            ),
-                            Text(
-                              '${iGain >= 0 ? '+' : ''}${inv.gainLossPct.toStringAsFixed(1)}%',
-                              style: TextStyle(
-                                fontSize: 10,
-                                color: iColor,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              }),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-
-  // ── shared helpers ───────────────────────────────────────────────────────────
-
-  Widget _buildUpiStat(
-    String label,
-    double amount,
-    Color color,
-    BuildContext context,
-  ) {
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.1),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: color.withValues(alpha: 0.3), width: 2),
-      ),
-      child: Column(
-        children: [
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 12,
-              color: color.withValues(alpha: 0.8),
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            formatMoney(amount, widget.currency, decimals: 0),
-            style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.bold,
-              color: color,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildFinancialCard(
-    BuildContext context,
-    String label,
-    double amount,
-    IconData icon,
-    Color color,
-    String currency, {
-    String? subtitle,
-    double? secondaryAmount,
-  }) {
-    return Card(
-      elevation: 0,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: color.withValues(alpha: 0.3), width: 2),
-      ),
-      child: Container(
         padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            colors: [
-              color.withValues(alpha: 0.1),
-              color.withValues(alpha: 0.05),
-            ],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-          ),
-          borderRadius: BorderRadius.circular(16),
-        ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: color.withValues(alpha: 0.2),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Icon(icon, color: color, size: 20),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    label,
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: Theme.of(
-                        context,
-                      ).colorScheme.onSurface.withValues(alpha: 0.7),
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-              ],
-            ),
+            _IconTile(icon, color),
             const SizedBox(height: 12),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: cs.onSurface.withValues(alpha: 0.7),
+              ),
+            ),
+            const SizedBox(height: 2),
             FittedBox(
               fit: BoxFit.scaleDown,
               alignment: Alignment.centerLeft,
               child: Text(
-                formatMoney(amount, currency, decimals: 0),
+                amount,
                 style: TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.bold,
-                  color: color,
+                  fontSize: 21,
+                  fontWeight: FontWeight.w800,
+                  color: amountColor ?? cs.onSurface,
                 ),
               ),
             ),
-            if (secondaryAmount != null) ...[
-              const SizedBox(height: 4),
-              Text(
-                'of ${formatMoney(secondaryAmount, currency, decimals: 0)}',
-                style: TextStyle(
-                  fontSize: 11,
-                  color: Theme.of(
-                    context,
-                  ).colorScheme.onSurface.withValues(alpha: 0.6),
+            const SizedBox(height: 2),
+            Text(
+              subtitle,
+              style: TextStyle(
+                fontSize: 12,
+                color: cs.onSurface.withValues(alpha: 0.6),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// One line of a card on the dashboard.
+class _BriefLine extends StatelessWidget {
+  final String name;
+
+  /// How many there are of it, such as "3 orders".
+  final String? count;
+  final IconData? icon;
+  final Color? color;
+
+  /// Shown instead of [icon].
+  final Widget? leading;
+  final String text;
+
+  /// How much of a budget is used: 1 is all of it. Null shows no bar.
+  final double? used;
+  final String? note;
+  final VoidCallback onTap;
+
+  const _BriefLine({
+    required this.name,
+    required this.text,
+    required this.onTap,
+    this.icon,
+    this.leading,
+    this.count,
+    this.color,
+    this.used,
+    this.note,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final faded = Theme.of(
+      context,
+    ).colorScheme.onSurface.withValues(alpha: 0.6);
+    final used = this.used;
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                if (leading != null) ...[
+                  leading!,
+                  const SizedBox(width: 8),
+                ] else if (icon != null) ...[
+                  Icon(icon, size: 16, color: color ?? faded),
+                  const SizedBox(width: 8),
+                ],
+                Expanded(
+                  child: Text.rich(
+                    TextSpan(
+                      text: name,
+                      children: [
+                        if (count != null)
+                          TextSpan(
+                            text: ' · $count',
+                            style: TextStyle(fontSize: 12, color: faded),
+                          ),
+                      ],
+                    ),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
+                const SizedBox(width: 8),
+                Text(text, style: const TextStyle(fontWeight: FontWeight.w600)),
+              ],
+            ),
+            if (used != null) ...[
+              const SizedBox(height: 6),
+              LinearProgressIndicator(
+                value: used.clamp(0, 1),
+                backgroundColor: Theme.of(
+                  context,
+                ).colorScheme.onSurface.withValues(alpha: 0.1),
+                color: used > 0.9
+                    ? AppColors.expense(context)
+                    : used > 0.7
+                    ? AppColors.warning(context)
+                    : AppColors.income(context),
+                borderRadius: BorderRadius.circular(10),
               ),
             ],
-            if (subtitle != null) ...[
+            if (note != null) ...[
               const SizedBox(height: 4),
-              Text(
-                subtitle,
-                style: TextStyle(
-                  fontSize: 11,
-                  color: Theme.of(
-                    context,
-                  ).colorScheme.onSurface.withValues(alpha: 0.6),
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
+              Text(note!, style: TextStyle(fontSize: 11, color: faded)),
             ],
           ],
         ),
@@ -1733,14 +1151,39 @@ class _CustomizeScreenState extends State<_CustomizeScreen> {
   @override
   void initState() {
     super.initState();
-    _visible = widget.widgets
-        .where((w) => w.visible)
-        .map((w) => w.copy())
-        .toList();
-    _hidden = widget.widgets
-        .where((w) => !w.visible)
-        .map((w) => w.copy())
-        .toList();
+    _fill(widget.widgets);
+  }
+
+  void _fill(List<_WCfg> widgets) {
+    _visible = [
+      for (final w in widgets)
+        if (w.visible) w.copy(),
+    ];
+    _hidden = [
+      for (final w in widgets)
+        if (!w.visible) w.copy(),
+    ];
+  }
+
+  void _reset() {
+    final before = [..._visible, ..._hidden];
+    setState(() => _fill(_defaultCfg()));
+    _persist();
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: const Text('Dashboard reset to default'),
+          action: SnackBarAction(
+            label: 'Undo',
+            onPressed: () {
+              if (!mounted) return;
+              setState(() => _fill(before));
+              _persist();
+            },
+          ),
+        ),
+      );
   }
 
   // Every mutation persists immediately via widget.onSave — not just the
@@ -1779,7 +1222,10 @@ class _CustomizeScreenState extends State<_CustomizeScreen> {
     final cs = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Customize Dashboard'),
+        title: const LogoTitle('Customize Dashboard'),
+        flexibleSpace: Container(
+          decoration: BoxDecoration(gradient: HeaderColors.gradientOf(context)),
+        ),
         actions: [
           TextButton(
             onPressed: _save,
@@ -1912,7 +1358,16 @@ class _CustomizeScreenState extends State<_CustomizeScreen> {
               }).toList(),
             ),
           ],
-          const SliverToBoxAdapter(child: SizedBox(height: 32)),
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 20, 16, 32),
+              child: OutlinedButton.icon(
+                onPressed: _reset,
+                icon: const Icon(Icons.restart_alt),
+                label: const Text('Reset to default'),
+              ),
+            ),
+          ),
         ],
       ),
     );
@@ -1938,218 +1393,6 @@ class _CustomizeScreenState extends State<_CustomizeScreen> {
                 context,
               ).colorScheme.onSurface.withValues(alpha: 0.55),
             ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// ─── Category Transactions Screen ─────────────────────────────────────────────
-
-class CategoryTransactionsScreen extends StatelessWidget {
-  final String categoryName;
-  final List<Transaction> transactions;
-  final Category category;
-  final String currency;
-  final String periodLabel;
-
-  const CategoryTransactionsScreen({
-    super.key,
-    required this.categoryName,
-    required this.transactions,
-    required this.category,
-    required this.currency,
-    required this.periodLabel,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final sortedTransactions = List<Transaction>.from(transactions)
-      ..sort((a, b) => b.date.compareTo(a.date));
-
-    final totalAmount = transactions.fold(0.0, (sum, t) => sum + t.amount);
-
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(categoryName),
-        flexibleSpace: Container(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              colors: [
-                category.colorData,
-                category.colorData.withValues(alpha: 0.8),
-              ],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-            ),
-          ),
-        ),
-      ),
-      body: Column(
-        children: [
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(20),
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: [
-                  category.colorData.withValues(alpha: 0.1),
-                  category.colorData.withValues(alpha: 0.05),
-                ],
-              ),
-            ),
-            child: Column(
-              children: [
-                Icon(category.iconData, size: 48, color: category.colorData),
-                const SizedBox(height: 12),
-                Text(
-                  '${transactions.length} transaction${transactions.length == 1 ? '' : 's'} • $periodLabel',
-                  style: TextStyle(
-                    fontSize: 16,
-                    color: Theme.of(
-                      context,
-                    ).colorScheme.onSurface.withValues(alpha: 0.7),
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  formatMoney(totalAmount, currency),
-                  style: TextStyle(
-                    fontSize: 32,
-                    fontWeight: FontWeight.bold,
-                    color: category.colorData,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Expanded(
-            child: sortedTransactions.isEmpty
-                ? Center(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(
-                          Icons.receipt_long_outlined,
-                          size: 64,
-                          color: Theme.of(
-                            context,
-                          ).colorScheme.onSurface.withValues(alpha: 0.4),
-                        ),
-                        const SizedBox(height: 16),
-                        Text(
-                          'No transactions',
-                          style: TextStyle(
-                            fontSize: 16,
-                            color: Theme.of(
-                              context,
-                            ).colorScheme.onSurface.withValues(alpha: 0.6),
-                          ),
-                        ),
-                      ],
-                    ),
-                  )
-                : ListView.builder(
-                    padding: const EdgeInsets.all(16),
-                    itemCount: sortedTransactions.length,
-                    itemBuilder: (context, index) {
-                      final transaction = sortedTransactions[index];
-                      return Card(
-                        margin: const EdgeInsets.only(bottom: 12),
-                        elevation: 0,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(16),
-                          side: BorderSide(
-                            color: category.colorData.withValues(alpha: 0.2),
-                            width: 1,
-                          ),
-                        ),
-                        child: ListTile(
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 8,
-                          ),
-                          leading: Container(
-                            padding: const EdgeInsets.all(12),
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                colors: [
-                                  category.colorData.withValues(alpha: 0.2),
-                                  category.colorData.withValues(alpha: 0.1),
-                                ],
-                              ),
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: Icon(
-                              category.iconData,
-                              color: category.colorData,
-                              size: 24,
-                            ),
-                          ),
-                          title: Text(
-                            transaction.title,
-                            style: const TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 15,
-                            ),
-                          ),
-                          subtitle: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const SizedBox(height: 4),
-                              Text(
-                                DateFormat(
-                                  'dd MMM yyyy, hh:mm a',
-                                ).format(transaction.date),
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: Theme.of(context).colorScheme.onSurface
-                                      .withValues(alpha: 0.6),
-                                ),
-                              ),
-                              if (transaction.notes != null &&
-                                  transaction.notes!.isNotEmpty) ...[
-                                const SizedBox(height: 4),
-                                Text(
-                                  transaction.notes!,
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    color: Theme.of(context)
-                                        .colorScheme
-                                        .onSurface
-                                        .withValues(alpha: 0.55),
-                                    fontStyle: FontStyle.italic,
-                                  ),
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ],
-                            ],
-                          ),
-                          trailing: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 6,
-                            ),
-                            decoration: BoxDecoration(
-                              color: category.colorData.withValues(alpha: 0.1),
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: Text(
-                              '-${formatMoney(transaction.amount, currency)}',
-                              style: TextStyle(
-                                fontWeight: FontWeight.bold,
-                                fontSize: 14,
-                                color: category.colorData,
-                              ),
-                            ),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
           ),
         ],
       ),

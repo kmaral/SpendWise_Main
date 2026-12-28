@@ -1,17 +1,30 @@
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
 import '../../data/data_manager.dart';
 import '../../models/models.dart';
-import '../../widgets/app_bottom_sheet.dart';
-import '../../widgets/gradient_hero_card.dart';
+import '../../widgets/app_logo.dart';
+import '../../widgets/brand_logo.dart';
+import '../../widgets/empty_state.dart';
+import '../../widgets/glass_card.dart';
+import '../../widgets/soft_panel.dart';
 import '../../widgets/period_navigator.dart';
+import '../../theme/app_customization.dart';
+import '../../widgets/transaction_filter_bar.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/money_format.dart';
+import '../../utils/transaction_filter.dart';
+import '../transactions/transaction_group_screen.dart';
 
 class PaymentMethodReportScreen extends StatefulWidget {
   final String currency;
 
-  const PaymentMethodReportScreen({super.key, required this.currency});
+  /// Called after a transaction opened from here may have changed.
+  final VoidCallback? onChanged;
+
+  const PaymentMethodReportScreen({
+    super.key,
+    required this.currency,
+    this.onChanged,
+  });
 
   @override
   State<PaymentMethodReportScreen> createState() =>
@@ -20,8 +33,15 @@ class PaymentMethodReportScreen extends StatefulWidget {
 
 class _PaymentMethodReportScreenState extends State<PaymentMethodReportScreen>
     with PeriodPage {
+  @override
+  PeriodArea get periodArea => PeriodArea.dashboard;
+
+  TransactionFilter _filter = const TransactionFilter();
   List<Transaction> _transactions = [];
   List<PaymentMethod> _paymentMethods = [];
+  List<Category> _categories = [];
+  List<Account> _accounts = [];
+  List<CreditCard> _cards = [];
   bool _isLoading = true;
 
   @override
@@ -31,425 +51,284 @@ class _PaymentMethodReportScreenState extends State<PaymentMethodReportScreen>
   }
 
   Future<void> _loadData() async {
-    setState(() => _isLoading = true);
-    final transactions = await DataManager.getTransactions();
-    final methods = await DataManager.getPaymentMethods();
+    final (transactions, methods, categories, accounts, cards) = await (
+      DataManager.getTransactions(),
+      DataManager.getPaymentMethods(),
+      DataManager.getCategories(),
+      DataManager.getAccounts(),
+      DataManager.getCreditCards(),
+    ).wait;
     if (mounted) {
       setState(() {
-        _transactions = transactions;
+        // Firestore reads come back empty when they fail; keep what was shown.
+        if (transactions.isNotEmpty || _transactions.length < 2) {
+          _transactions = transactions;
+        }
+        _categories = categories;
         _paymentMethods = methods;
+        _accounts = accounts;
+        _cards = cards;
         _isLoading = false;
       });
     }
   }
 
-  Map<String, dynamic> _getPaymentMethodStats() {
-    final filtered = _transactions.where((t) {
-      return period.contains(t.date) && t.type != 'transfer';
-    }).toList();
-
-    // Group by payment method type
-    final Map<String, List<Transaction>> groupedByType = {};
-    final Map<String, double> totalByType = {};
-    final Map<String, int> countByType = {};
-
-    // UPI breakdown by payment method labels
-    final Map<String, double> upiBreakdown = {};
-    final Map<String, int> upiCount = {};
-    final Map<String, String> upiNameByMethod = {};
-    final Map<String, List<Transaction>> upiTransactionsByMethod = {};
-
-    // Initialize with common types
-    final types = ['debit_card', 'credit_card', 'upi', 'cash', 'net_banking'];
-    for (var type in types) {
-      groupedByType[type] = [];
-      totalByType[type] = 0.0;
-      countByType[type] = 0;
+  /// What [t] was paid with: a payment method, or a credit card it was put on
+  /// without choosing one. Null for anything else.
+  String? _paidWith(Transaction t) {
+    if (t.type == 'transfer') return null;
+    if (_paymentMethods.any((m) => m.id == t.paymentMethodId)) {
+      return t.paymentMethodId;
     }
+    return _cards.any((c) => 'card_${c.id}' == t.accountId)
+        ? t.accountId
+        : null;
+  }
 
-    for (var transaction in filtered) {
-      if (transaction.paymentMethodId != null) {
-        final method = _paymentMethods.firstWhere(
-          (m) => m.id == transaction.paymentMethodId,
-          orElse: () => PaymentMethod(id: '', name: '', type: 'cash'),
-        );
+  /// Everything this page counts, before the filter.
+  List<Transaction> get _unfiltered => _transactions
+      .where((t) => period.contains(t.date) && _paidWith(t) != null)
+      .toList();
 
-        if (method.id.isNotEmpty) {
-          final type = method.type;
-          groupedByType[type] = groupedByType[type] ?? [];
-          groupedByType[type]!.add(transaction);
-          totalByType[type] = (totalByType[type] ?? 0) + transaction.amount;
-          countByType[type] = (countByType[type] ?? 0) + 1;
-
-          if (type == 'upi') {
-            final methodKey = method.id;
-            final methodName = method.name.isNotEmpty
-                ? method.name
-                : transaction.upiId ?? 'UPI';
-            upiBreakdown[methodKey] =
-                (upiBreakdown[methodKey] ?? 0) + transaction.amount;
-            upiCount[methodKey] = (upiCount[methodKey] ?? 0) + 1;
-            upiNameByMethod[methodKey] = methodName;
-            upiTransactionsByMethod
-                .putIfAbsent(methodKey, () => [])
-                .add(transaction);
-          }
-        }
-      }
+  /// What was paid with each method and card, by kind, the most first.
+  Map<String, List<_Paid>> _byType() {
+    final amounts = <String, double>{}, counts = <String, int>{};
+    for (final t in _unfiltered.where(_filter.matches)) {
+      final key = _paidWith(t)!;
+      amounts[key] = (amounts[key] ?? 0) + t.amount;
+      counts[key] = (counts[key] ?? 0) + 1;
     }
-
+    final paid = [
+      for (final m in _paymentMethods)
+        if (counts[m.id] case final count?)
+          _Paid(
+            key: m.id,
+            name: m.name.isEmpty ? m.displayInfo : m.name,
+            type: m.type,
+            brand: Brands.ofMethod(m, accounts: _accounts, cards: _cards),
+            amount: amounts[m.id]!,
+            count: count,
+          ),
+      for (final c in _cards)
+        if (counts['card_${c.id}'] case final count?)
+          _Paid(
+            key: 'card_${c.id}',
+            name: c.name,
+            type: 'credit_card',
+            brand: Brands.ofCard(c),
+            amount: amounts['card_${c.id}']!,
+            count: count,
+          ),
+    ]..sort((a, b) => b.amount.compareTo(a.amount));
     return {
-      'groupedByType': groupedByType,
-      'totalByType': totalByType,
-      'countByType': countByType,
-      'upiBreakdown': upiBreakdown,
-      'upiCount': upiCount,
-      'upiNameByMethod': upiNameByMethod,
-      'upiTransactionsByMethod': upiTransactionsByMethod,
+      for (final type in {..._kinds.keys, for (final p in paid) p.type})
+        if (paid.where((p) => p.type == type).toList() case final of
+            when of.isNotEmpty)
+          type: of,
     };
   }
+
+  static const _kinds = {
+    'upi': ('UPI', Icons.qr_code, Color(0xFF338CED)),
+    'credit_card': ('Credit Card', Icons.credit_card, Color(0xFFE76624)),
+    'debit_card': ('Debit Card', Icons.credit_card, Color(0xFF00A888)),
+    'cash': ('Cash', Icons.money, Color(0xFFD28E05)),
+    'net_banking': ('Net Banking', Icons.account_balance, Color(0xFFE24D8B)),
+  };
+
+  static (String, IconData, Color) _kindOf(String type) =>
+      _kinds[type] ??
+      (type.replaceAll('_', ' '), Icons.payment, const Color(0xFFA5A1B8));
 
   @override
   Widget build(BuildContext context) {
     if (_isLoading) {
       return Scaffold(
-        appBar: AppBar(title: const Text('Payment Method Report')),
+        appBar: AppBar(title: const LogoTitle('Payment Method Report')),
         body: const Center(child: CircularProgressIndicator()),
       );
     }
 
-    final stats = _getPaymentMethodStats();
-    final totalByType = stats['totalByType'] as Map<String, double>;
-    final countByType = stats['countByType'] as Map<String, int>;
-    final groupedByType =
-        stats['groupedByType'] as Map<String, List<Transaction>>;
-    final upiBreakdown = stats['upiBreakdown'] as Map<String, double>;
-    final upiCount = stats['upiCount'] as Map<String, int>;
-    final upiNameByMethod = stats['upiNameByMethod'] as Map<String, String>;
-    final upiTransactionsByMethod =
-        stats['upiTransactionsByMethod'] as Map<String, List<Transaction>>;
-
-    // Calculate grand total
-    final grandTotal = totalByType.values.fold<double>(
-      0,
-      (sum, amount) => sum + amount,
-    );
-    final grandCount = countByType.values.fold<int>(
-      0,
-      (sum, count) => sum + count,
-    );
+    final byType = _byType();
+    final all = byType.values.expand((of) => of);
+    final grandTotal = all.fold(0.0, (sum, p) => sum + p.amount);
+    final grandCount = all.fold(0, (sum, p) => sum + p.count);
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Payment Method Report'),
+        title: const LogoTitle('Payment Method Report'),
         flexibleSpace: Container(
-          decoration: BoxDecoration(
-            gradient: HeaderColors.gradientOf(context),
-          ),
+          decoration: BoxDecoration(gradient: HeaderColors.gradientOf(context)),
         ),
       ),
       body: Column(
         children: [
-          PeriodNavigator(selected: period, onChanged: setPeriod),
-          const SizedBox(height: 8),
-
-          // Summary Card
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: GradientHeroCard(
-              label: 'TOTAL TRANSACTIONS',
-              icon: Icons.receipt_long_outlined,
-              amount: FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  formatMoney(grandTotal, widget.currency),
-                ),
-              ),
-              trailing: Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.18),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Text(
-                  '$grandCount txns',
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
+          PeriodNavigator(
+            selected: period,
+            onChanged: setPeriod,
+            trailing: TransactionFilterButton(
+              currency: widget.currency,
+              filter: _filter,
+              transactions: _unfiltered,
+              onChanged: (f) => setState(() => _filter = f),
             ),
           ),
-
-          const SizedBox(height: 16),
-
+          ActiveFilterChips(
+            filter: _filter,
+            onChanged: (f) => setState(() => _filter = f),
+          ),
           // Payment Method Breakdown
           Expanded(
-            child: ListView(
-              padding: const EdgeInsets.all(16),
-              children: [
-                _buildPaymentMethodCard(
-                  'Debit Card',
-                  Icons.credit_card,
-                  const Color(0xFF3B82F6),
-                  totalByType['debit_card'] ?? 0,
-                  countByType['debit_card'] ?? 0,
-                  grandTotal,
-                  transactions: groupedByType['debit_card'],
-                ),
-                const SizedBox(height: 12),
-                _buildPaymentMethodCard(
-                  'Credit Card',
-                  Icons.credit_card,
-                  const Color(0xFF9C27B0),
-                  totalByType['credit_card'] ?? 0,
-                  countByType['credit_card'] ?? 0,
-                  grandTotal,
-                  transactions: groupedByType['credit_card'],
-                ),
-                const SizedBox(height: 12),
-                _buildPaymentMethodCard(
-                  'UPI',
-                  Icons.phone_android,
-                  const Color(0xFF16A34A),
-                  totalByType['upi'] ?? 0,
-                  countByType['upi'] ?? 0,
-                  grandTotal,
-                  upiBreakdown: upiBreakdown,
-                  upiCount: upiCount,
-                  upiNameByMethod: upiNameByMethod,
-                  upiTransactionsByMethod: upiTransactionsByMethod,
-                ),
-                const SizedBox(height: 12),
-                _buildPaymentMethodCard(
-                  'Cash',
-                  Icons.money,
-                  const Color(0xFFFF9800),
-                  totalByType['cash'] ?? 0,
-                  countByType['cash'] ?? 0,
-                  grandTotal,
-                  transactions: groupedByType['cash'],
-                ),
-                const SizedBox(height: 12),
-                _buildPaymentMethodCard(
-                  'Net Banking',
-                  Icons.account_balance,
-                  const Color(0xFF06B6D4),
-                  totalByType['net_banking'] ?? 0,
-                  countByType['net_banking'] ?? 0,
-                  grandTotal,
-                  transactions: groupedByType['net_banking'],
-                ),
-              ],
-            ),
+            child: byType.isEmpty
+                ? Center(
+                    child: EmptyState(
+                      icon: Icons.payment_outlined,
+                      title: _filter.isActive
+                          ? 'Nothing matches this filter'
+                          : 'No payments ${period.inWords}',
+                      subtitle: _filter.isActive
+                          ? null
+                          : 'Transactions with a payment method or a credit '
+                                'card are counted here',
+                    ),
+                  )
+                : ListView(
+                    padding: EdgeInsets.fromLTRB(
+                      16,
+                      8,
+                      16,
+                      16 + MediaQuery.paddingOf(context).bottom,
+                    ),
+                    children: [
+                      GlassCard(
+                        label: 'Total transactions',
+                        count: '$grandCount txn${grandCount == 1 ? '' : 's'}',
+                        amount: formatMoney(grandTotal, widget.currency),
+                        parts: [
+                          if (grandTotal > 0)
+                            for (final MapEntry(key: type, value: of)
+                                in byType.entries)
+                              (
+                                label: _kindOf(type).$1,
+                                share:
+                                    of.fold(0.0, (s, p) => s + p.amount) /
+                                    grandTotal,
+                                color: _kindOf(type).$3,
+                              ),
+                        ],
+                      ),
+                      const SizedBox(height: 20),
+                      for (final MapEntry(key: type, value: of)
+                          in byType.entries)
+                        _buildType(type, of, grandTotal),
+                    ],
+                  ),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildPaymentMethodCard(
-    String title,
-    IconData icon,
-    Color color,
-    double amount,
-    int count,
-    double grandTotal, {
-    List<Transaction>? transactions,
-    Map<String, double>? upiBreakdown,
-    Map<String, int>? upiCount,
-    Map<String, String>? upiNameByMethod,
-    Map<String, List<Transaction>>? upiTransactionsByMethod,
-  }) {
-    final hasUpiBreakdown = upiBreakdown != null && upiBreakdown.isNotEmpty;
-    final hasTransactions = transactions != null && transactions.isNotEmpty;
-
-    return Card(
-      elevation: 0,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: color.withValues(alpha: 0.3), width: 1),
-      ),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: hasUpiBreakdown
-            ? () {
-                _showUpiBreakdownDialog(
-                  upiBreakdown,
-                  upiCount!,
-                  upiNameByMethod!,
-                  upiTransactionsByMethod!,
-                );
-              }
-            : hasTransactions
-            ? () {
-                _showTransactionsDialog(title, transactions);
-              }
-            : null,
-        child: Padding(
-          padding: const EdgeInsets.all(16),
+  /// One kind of payment, and below it each app or card of that kind.
+  Widget _buildType(String type, List<_Paid> of, double grandTotal) {
+    final (title, icon, color) = _kindOf(type);
+    final amount = of.fold(0.0, (sum, p) => sum + p.amount);
+    final count = of.fold(0, (sum, p) => sum + p.count);
+    String times(int n) => '$n transaction${n == 1 ? '' : 's'}';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SoftPanel(
+          margin: const EdgeInsets.only(bottom: 12),
           child: Column(
             children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: color.withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Icon(icon, color: color, size: 24),
-                  ),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Flexible(
-                              child: Text(
-                                title,
-                                style: const TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ),
-                            if (hasUpiBreakdown || hasTransactions) ...[
-                              const SizedBox(width: 8),
-                              Icon(
-                                Icons.arrow_forward_ios,
-                                size: 14,
-                                color: Colors.grey[600],
-                              ),
-                            ],
-                          ],
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          '$count transaction${count == 1 ? '' : 's'}',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: Colors.grey[600],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      Text(
-                        formatMoney(amount, widget.currency),
-                        style: TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.bold,
-                          color: color,
-                        ),
-                      ),
-                      if (amount > 0 && grandTotal > 0)
-                        Text(
-                          '${((amount / grandTotal) * 100).toStringAsFixed(1)}%',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: Colors.grey[600],
-                          ),
-                        ),
-                    ],
-                  ),
-                ],
+              SoftRow(
+                logo: BrandLogo(null, icon: icon, color: color, size: 42),
+                title: title,
+                caption: times(count),
+                amount: AmountAndNote(
+                  formatMoney(amount, widget.currency),
+                  note: grandTotal > 0
+                      ? '${(amount / grandTotal * 100).toStringAsFixed(1)}%'
+                      : null,
+                ),
+                onTap: () => _openTransactions(title, icon, of),
               ),
+              for (final p in of)
+                Padding(
+                  padding: const EdgeInsets.only(left: 12),
+                  child: SoftRow(
+                    logo: BrandLogo(
+                      p.brand,
+                      icon: icon,
+                      color: color,
+                      size: 34,
+                    ),
+                    title: p.name,
+                    caption: times(p.count),
+                    amount: Text(
+                      formatMoney(p.amount, widget.currency),
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    onTap: () =>
+                        _openTransactions(p.name, icon, [p], brand: p.brand),
+                  ),
+                ),
             ],
           ),
         ),
+      ],
+    );
+  }
+
+  /// Lists what was paid in this period with [paid].
+  Future<void> _openTransactions(
+    String title,
+    IconData icon,
+    List<_Paid> paid, {
+    String? brand,
+  }) async {
+    final (shownPeriod, filter) = (period, _filter);
+    final keys = {for (final p in paid) p.key};
+    await Navigator.push(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => TransactionGroupScreen(
+          title: title,
+          periodLabel: shownPeriod.label,
+          transactions: _transactions,
+          belongs: (t) =>
+              keys.contains(_paidWith(t)) &&
+              shownPeriod.contains(t.date) &&
+              filter.matches(t),
+          categories: _categories,
+          currency: widget.currency,
+          icon: icon,
+          brand: brand,
+          onChanged: widget.onChanged,
+        ),
       ),
     );
+    await _loadData();
   }
+}
 
-  void _showTransactionsDialog(String title, List<Transaction> transactions) {
-    showAppBottomSheet<void>(
-      context,
-      title: '$title Transactions',
-      subtitle: '${transactions.length} transaction${transactions.length == 1 ? '' : 's'}',
-      builder: (_) => ListView.separated(
-        shrinkWrap: true,
-        itemCount: transactions.length,
-        separatorBuilder: (_, __) => const Divider(height: 1),
-        itemBuilder: (context, index) {
-          final transaction = transactions[index];
-          return ListTile(
-            contentPadding: const EdgeInsets.symmetric(
-              vertical: 8,
-              horizontal: 0,
-            ),
-            title: Text(transaction.description),
-            subtitle: Text(
-              '${DateFormat('d MMM yyyy').format(transaction.date)} • ${transaction.labels.join(' · ')}',
-            ),
-            trailing: Text(
-              formatMoney(transaction.amount, widget.currency),
-              style: const TextStyle(fontWeight: FontWeight.bold),
-            ),
-          );
-        },
-      ),
-    );
-  }
+/// What was paid with one payment method or credit card.
+class _Paid {
+  /// The payment method's id, or a transaction's account id for a card.
+  final String key;
+  final String name;
+  final String type;
+  final String? brand;
+  final double amount;
+  final int count;
 
-  void _showUpiBreakdownDialog(
-    Map<String, double> upiBreakdown,
-    Map<String, int> upiCount,
-    Map<String, String> upiNameByMethod,
-    Map<String, List<Transaction>> upiTransactionsByMethod,
-  ) {
-    showAppBottomSheet<void>(
-      context,
-      title: 'UPI Breakdown',
-      builder: (_) => upiBreakdown.isEmpty
-          ? Padding(
-              padding: EdgeInsets.symmetric(vertical: 24),
-              child: Text('No UPI transactions ${period.inWords}'),
-            )
-          : ListView.builder(
-              shrinkWrap: true,
-              itemCount: upiBreakdown.length,
-              itemBuilder: (context, index) {
-                final methodKey = upiBreakdown.keys.elementAt(index);
-                final amount = upiBreakdown[methodKey]!;
-                final count = upiCount[methodKey] ?? 0;
-                final methodName = upiNameByMethod[methodKey] ?? 'UPI';
-
-                return ListTile(
-                  leading: CircleAvatar(
-                    backgroundColor: Theme.of(context).colorScheme.secondary,
-                    child: const Icon(Icons.account_circle, color: Colors.white),
-                  ),
-                  title: Text(
-                    methodName,
-                    style: const TextStyle(fontWeight: FontWeight.w500),
-                  ),
-                  subtitle: Text('$count transaction${count == 1 ? '' : 's'}'),
-                  trailing: Text(
-                    formatMoney(amount, widget.currency),
-                    style: const TextStyle(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 16,
-                    ),
-                  ),
-                  onTap: () {
-                    final transactions =
-                        upiTransactionsByMethod[methodKey] ?? [];
-                    Navigator.pop(context);
-                    _showTransactionsDialog(methodName, transactions);
-                  },
-                );
-              },
-            ),
-    );
-  }
+  const _Paid({
+    required this.key,
+    required this.name,
+    required this.type,
+    required this.brand,
+    required this.amount,
+    required this.count,
+  });
 }

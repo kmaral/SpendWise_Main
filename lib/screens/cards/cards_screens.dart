@@ -6,9 +6,18 @@ import 'package:intl/intl.dart';
 import '../../data/data_manager.dart';
 import '../../models/models.dart';
 import '../../theme/app_colors.dart';
+import '../../utils/copy_item.dart';
 import '../../utils/excel_helper.dart';
+import '../../widgets/app_logo.dart';
+import '../../widgets/brand_logo.dart';
+import '../../widgets/bank_field.dart';
+import '../../widgets/bank_groups.dart';
 import '../../widgets/empty_state.dart';
+import '../../widgets/glass_card.dart';
+import '../../widgets/soft_panel.dart';
 import '../../utils/money_format.dart';
+import '../../utils/save_once.dart';
+import 'card_details.dart';
 
 class CreditCardsScreen extends StatefulWidget {
   final List<CreditCard> cards;
@@ -34,6 +43,12 @@ class _CreditCardsScreenState extends State<CreditCardsScreen> {
 
   String get currency => widget.currency;
 
+  /// The bank to show, by its group's key; null for all.
+  String? _bank;
+
+  /// Banks whose cards are folded away.
+  final Set<String> _folded = {};
+
   @override
   void initState() {
     super.initState();
@@ -54,27 +69,21 @@ class _CreditCardsScreenState extends State<CreditCardsScreen> {
     if (mounted) setState(() => cards = latest);
   }
 
-  Future<void> _recordPayment(CreditCard card) async {
-    final amount = await showDialog<double>(
-      context: context,
-      builder: (_) => _RecordPaymentDialog(card: card, currency: currency),
-    );
-    if (amount == null) return;
-    // Start from the latest balance, not the one shown on screen.
-    final latest = (await DataManager.getCreditCards())
-        .where((c) => c.id == card.id)
-        .firstOrNull;
-    if (latest == null) return;
-    latest.recordPayment(amount);
-    await DataManager.saveCreditCard(latest);
-    await _refresh();
+  Future<void> _open(CreditCard card) async {
+    if (await openCreditCard(context, card, currency)) await _refresh();
   }
 
   @override
   Widget build(BuildContext context) {
+    final banks = BankGroup.of(cards, (c) => c.bank);
+    // The last card of the chosen bank may just have been deleted.
+    final chosen = banks.where((b) => b.key == _bank).firstOrNull;
+    final shown = chosen?.items ?? cards;
+    final headed =
+        chosen == null && (banks.length > 1 || banks.any((b) => b.hasBank));
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Credit Cards'),
+        title: const LogoTitle('Credit Cards'),
         flexibleSpace: Container(
           decoration: BoxDecoration(gradient: HeaderColors.gradientOf(context)),
         ),
@@ -83,12 +92,17 @@ class _CreditCardsScreenState extends State<CreditCardsScreen> {
             IconButton(
               tooltip: 'Download Excel',
               icon: const Icon(Icons.download),
-              onPressed: () => _exportExcel(context),
+              onPressed: () => _exportExcel(context, shown),
             ),
         ],
       ),
       body: Column(
         children: [
+          BankFilterChips(
+            groups: banks,
+            selected: chosen?.key,
+            onChanged: (key) => setState(() => _bank = key),
+          ),
           Expanded(
             child: cards.isEmpty
                 ? const Center(
@@ -98,152 +112,44 @@ class _CreditCardsScreenState extends State<CreditCardsScreen> {
                       subtitle: 'Tap + to track its limit, dues and payments',
                     ),
                   )
-                : ListView.builder(
-                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
-                    itemCount: cards.length,
-                    itemBuilder: (context, i) {
-                      final card = cards[i];
-                      return Card(
-                        margin: const EdgeInsets.only(bottom: 16),
-                        elevation: 0,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(24),
-                        ),
-                        child: Container(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              colors: [
-                                Theme.of(
-                                  context,
-                                ).colorScheme.primary.withValues(alpha: 0.1),
-                                Theme.of(
-                                  context,
-                                ).colorScheme.secondary.withValues(alpha: 0.1),
-                              ],
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
+                : ListView(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
+                    children: [
+                      _summary(shown),
+                      const SizedBox(height: 14),
+                      if (!headed)
+                        for (final c in shown)
+                          SoftPanel(child: _row(c, showBank: true))
+                      else
+                        for (final b in banks)
+                          FoldingPanel(
+                            logo: BrandLogo(
+                              b.hasBank ? Brands.named(b.title) : null,
+                              icon: Icons.account_balance,
+                              color: Theme.of(context).colorScheme.primary,
+                              size: 42,
                             ),
-                            borderRadius: BorderRadius.circular(24),
-                          ),
-                          child: InkWell(
-                            borderRadius: BorderRadius.circular(24),
-                            onTap: () async {
-                              await Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (context) => EditCreditCardScreen(
-                                    card: card,
-                                    currency: currency,
-                                  ),
+                            title: b.title,
+                            caption:
+                                '${b.items.length} card${b.items.length == 1 ? '' : 's'}',
+                            amount: AmountAndNote(
+                              formatMoney(
+                                b.items.fold(
+                                  0,
+                                  (sum, c) => sum + c.outstanding,
                                 ),
-                              );
-                              await _refresh();
-                            },
-                            child: Padding(
-                              padding: const EdgeInsets.all(16),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
-                                    mainAxisAlignment:
-                                        MainAxisAlignment.spaceBetween,
-                                    children: [
-                                      Expanded(
-                                        child: Text(
-                                          card.name,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                            fontSize: 18,
-                                            fontWeight: FontWeight.bold,
-                                          ),
-                                        ),
-                                      ),
-                                      if (card.isOverdue)
-                                        Chip(
-                                          label: const Text(
-                                            'OVERDUE',
-                                            style: TextStyle(
-                                              color: Colors.white,
-                                              fontSize: 10,
-                                            ),
-                                          ),
-                                          backgroundColor: AppColors.expense(
-                                            context,
-                                          ),
-                                          padding: EdgeInsets.zero,
-                                        ),
-                                      if (card.isOverdue)
-                                        const SizedBox(width: 8),
-                                      if (card.isOverdue)
-                                        InkWell(
-                                          onTap: () => _recordPayment(card),
-                                          child: Chip(
-                                            label: const Text(
-                                              'PAID',
-                                              style: TextStyle(
-                                                color: Colors.white,
-                                                fontSize: 10,
-                                              ),
-                                            ),
-                                            backgroundColor: AppColors.income(
-                                              context,
-                                            ),
-                                            padding: EdgeInsets.zero,
-                                          ),
-                                        ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 12),
-                                  _buildRow(
-                                    context,
-                                    'Credit Limit',
-                                    card.creditLimit,
-                                    currency,
-                                  ),
-                                  const SizedBox(height: 4),
-                                  _buildRow(
-                                    context,
-                                    'Outstanding',
-                                    card.outstanding,
-                                    currency,
-                                    AppColors.expense(context),
-                                  ),
-                                  const SizedBox(height: 4),
-                                  _buildRow(
-                                    context,
-                                    'Available',
-                                    card.available,
-                                    currency,
-                                    AppColors.income(context),
-                                  ),
-                                  const Divider(height: 24),
-                                  Row(
-                                    mainAxisAlignment:
-                                        MainAxisAlignment.spaceBetween,
-                                    children: [
-                                      Flexible(
-                                        child: Text(
-                                          'Utilization: ${card.utilizationPercent.toStringAsFixed(1)}%',
-                                        ),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Text(
-                                        'Due: ${DateFormat('dd MMM').format(card.dueDate)}',
-                                        style: TextStyle(
-                                          color: card.isOverdue
-                                              ? AppColors.expense(context)
-                                              : null,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ],
+                                currency,
+                                decimals: 0,
                               ),
+                              note: 'to pay',
                             ),
+                            open: !_folded.contains(b.key),
+                            onToggle: () => setState(
+                              () => _folded.remove(b.key) || _folded.add(b.key),
+                            ),
+                            rows: () => [for (final c in b.items) _row(c)],
                           ),
-                        ),
-                      );
-                    },
+                    ],
                   ),
           ),
         ],
@@ -264,7 +170,49 @@ class _CreditCardsScreenState extends State<CreditCardsScreen> {
     );
   }
 
-  Future<void> _exportExcel(BuildContext context) async {
+  Widget _row(CreditCard card, {bool showBank = false}) => CreditCardRow(
+    card: card,
+    currency: currency,
+    onTap: () => _open(card),
+    showBank: showBank,
+  );
+
+  Widget _summary(List<CreditCard> shown) {
+    final active = shown.where((c) => c.isActive);
+    final owed = active.fold(0.0, (s, c) => s + c.outstanding);
+    final limit = active.fold(0.0, (s, c) => s + c.creditLimit);
+    final overdue = active.where((c) => c.isOverdue).length;
+    final used = limit > 0 ? (owed / limit).clamp(0.0, 1.0) : 0.0;
+    return GlassCard(
+      label: 'To pay',
+      count: '${shown.length} card${shown.length == 1 ? '' : 's'}',
+      amount: formatMoney(owed, currency),
+      note: overdue == 0
+          ? null
+          : Text(
+              '$overdue overdue',
+              style: const TextStyle(
+                fontWeight: FontWeight.w700,
+                color: AppColors.expenseDark,
+              ),
+            ),
+      stats: [
+        ('Available', formatMoney(limit - owed, currency, decimals: 0), null),
+        ('Credit limit', formatMoney(limit, currency, decimals: 0), null),
+      ],
+      parts: [
+        if (limit > 0) ...[
+          (label: 'Used', share: used, color: GlassCard.orange),
+          (label: 'Free', share: 1 - used, color: GlassCard.aqua),
+        ],
+      ],
+    );
+  }
+
+  Future<void> _exportExcel(
+    BuildContext context,
+    List<CreditCard> cards,
+  ) async {
     showDialog(
       context: context,
       barrierDismissible: false,
@@ -302,104 +250,6 @@ class _CreditCardsScreenState extends State<CreditCardsScreen> {
       ),
     );
     if (open == true) await ExcelHelper.openExcelFile(filePath);
-  }
-
-  Widget _buildRow(
-    BuildContext context,
-    String label,
-    double amount,
-    String currency, [
-    Color? color,
-  ]) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [
-        Text(
-          label,
-          style: TextStyle(
-            color: Theme.of(
-              context,
-            ).colorScheme.onSurface.withValues(alpha: 0.65),
-          ),
-        ),
-        Text(
-          formatMoney(amount, currency),
-          style: TextStyle(fontWeight: FontWeight.bold, color: color),
-        ),
-      ],
-    );
-  }
-}
-
-class _RecordPaymentDialog extends StatefulWidget {
-  final CreditCard card;
-  final String currency;
-
-  const _RecordPaymentDialog({required this.card, required this.currency});
-
-  @override
-  State<_RecordPaymentDialog> createState() => _RecordPaymentDialogState();
-}
-
-class _RecordPaymentDialogState extends State<_RecordPaymentDialog> {
-  final _formKey = GlobalKey<FormState>();
-  late final _amountCtrl = TextEditingController(
-    text: editableNumber(widget.card.outstandingAmount),
-  );
-
-  @override
-  void dispose() {
-    _amountCtrl.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('Record payment'),
-      content: Form(
-        key: _formKey,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextFormField(
-              controller: _amountCtrl,
-              autofocus: true,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-              ),
-              decoration: InputDecoration(
-                labelText: 'Amount paid',
-                prefixText: widget.currency,
-                border: const OutlineInputBorder(),
-              ),
-              validator: (v) => (double.tryParse(v ?? '') ?? 0) <= 0
-                  ? 'Enter the amount you paid'
-                  : null,
-            ),
-            const SizedBox(height: 12),
-            const Text(
-              'This updates the card only. To take the money out of a bank '
-              'account as well, add a Transfer to this card instead.',
-              style: TextStyle(fontSize: 12),
-            ),
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: () {
-            if (!_formKey.currentState!.validate()) return;
-            Navigator.pop(context, double.parse(_amountCtrl.text));
-          },
-          child: const Text('Save'),
-        ),
-      ],
-    );
   }
 }
 
@@ -471,14 +321,17 @@ mixin _CardBalanceFields<T extends StatefulWidget> on State<T> {
 class AddCreditCardScreen extends StatefulWidget {
   final String currency;
 
-  const AddCreditCardScreen({super.key, required this.currency});
+  /// Fills the form in from this one.
+  final CreditCard? copyFrom;
+
+  const AddCreditCardScreen({super.key, required this.currency, this.copyFrom});
 
   @override
   State<AddCreditCardScreen> createState() => _AddCreditCardScreenState();
 }
 
 class _AddCreditCardScreenState extends State<AddCreditCardScreen>
-    with _CardBalanceFields {
+    with _CardBalanceFields, SaveOnce {
   final _formKey = GlobalKey<FormState>();
   final _nameCtrl = TextEditingController();
   final _bankCtrl = TextEditingController();
@@ -497,6 +350,15 @@ class _AddCreditCardScreenState extends State<AddCreditCardScreen>
   void initState() {
     super.initState();
     _outstandingCtrl.addListener(_updateMinimumDue);
+    final from = widget.copyFrom;
+    if (from == null) return;
+    // Nothing owed and no points: those belong to the other card.
+    _nameCtrl.text = from.name;
+    _bankCtrl.text = from.bank ?? '';
+    _cardNumberCtrl.text = from.cardNumber ?? '';
+    _creditLimitCtrl.text = editableNumber(from.creditLimit);
+    _billingCycleCtrl.text = '${from.billingCycle}';
+    _dueDate = from.dueDate;
   }
 
   void _updateMinimumDue() {
@@ -509,7 +371,9 @@ class _AddCreditCardScreenState extends State<AddCreditCardScreen>
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Add Credit Card'),
+        title: LogoTitle(
+          widget.copyFrom == null ? 'Add Credit Card' : 'Copy Credit Card',
+        ),
         flexibleSpace: Container(
           decoration: BoxDecoration(gradient: HeaderColors.gradientOf(context)),
         ),
@@ -533,14 +397,13 @@ class _AddCreditCardScreenState extends State<AddCreditCardScreen>
                   context,
                 ).colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
               ),
-              validator: (v) => v?.isEmpty ?? true ? 'Required' : null,
+              validator: (v) => v?.trim().isEmpty ?? true ? 'Required' : null,
             ),
             const SizedBox(height: 16),
-            TextFormField(
+            BankField(
               controller: _bankCtrl,
               decoration: InputDecoration(
                 labelText: 'Bank Name (Optional)',
-                hintText: 'e.g., HDFC Bank, SBI',
                 border: const OutlineInputBorder(),
                 prefixIcon: const Icon(Icons.account_balance),
                 filled: true,
@@ -692,7 +555,7 @@ class _AddCreditCardScreenState extends State<AddCreditCardScreen>
           child: SizedBox(
             width: double.infinity,
             child: ElevatedButton(
-              onPressed: _save,
+              onPressed: () => saveOnce(_save),
               style: ElevatedButton.styleFrom(
                 padding: const EdgeInsets.all(16),
                 shape: RoundedRectangleBorder(
@@ -730,13 +593,23 @@ class _AddCreditCardScreenState extends State<AddCreditCardScreen>
       status: _status,
     );
 
+    if (widget.copyFrom != null &&
+        (await DataManager.getCreditCards()).any(
+          (o) => cardKey(o) == cardKey(card),
+        )) {
+      if (mounted) {
+        showSameItem(context, card.name, 'name, bank or last 4 digits');
+      }
+      return;
+    }
+
     await DataManager.saveCreditCard(card);
 
     if (mounted) {
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(const SnackBar(content: Text('Credit Card added')));
-      Navigator.pop(context);
+      Navigator.pop(context, true);
     }
   }
 }
@@ -756,7 +629,7 @@ class EditCreditCardScreen extends StatefulWidget {
 }
 
 class _EditCreditCardScreenState extends State<EditCreditCardScreen>
-    with _CardBalanceFields {
+    with _CardBalanceFields, SaveOnce {
   final _formKey = GlobalKey<FormState>();
   late TextEditingController _nameCtrl;
   late TextEditingController _bankCtrl;
@@ -801,12 +674,26 @@ class _EditCreditCardScreenState extends State<EditCreditCardScreen>
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Edit Credit Card'),
+        title: const LogoTitle('Edit Credit Card'),
         flexibleSpace: Container(
           decoration: BoxDecoration(gradient: HeaderColors.gradientOf(context)),
         ),
         actions: [
-          IconButton(icon: const Icon(Icons.delete), onPressed: _delete),
+          CopyButton(
+            onPressed: () => saveOnce(
+              () => openCopy(
+                context,
+                AddCreditCardScreen(
+                  currency: widget.currency,
+                  copyFrom: widget.card,
+                ),
+              ),
+            ),
+          ),
+          IconButton(
+            icon: const Icon(Icons.delete),
+            onPressed: () => saveOnce(_delete),
+          ),
         ],
       ),
       body: Form(
@@ -832,10 +719,10 @@ class _EditCreditCardScreenState extends State<EditCreditCardScreen>
                   context,
                 ).colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
               ),
-              validator: (v) => v?.isEmpty ?? true ? 'Required' : null,
+              validator: (v) => v?.trim().isEmpty ?? true ? 'Required' : null,
             ),
             const SizedBox(height: 16),
-            TextFormField(
+            BankField(
               controller: _bankCtrl,
               decoration: InputDecoration(
                 labelText: 'Bank Name (Optional)',
@@ -996,7 +883,7 @@ class _EditCreditCardScreenState extends State<EditCreditCardScreen>
         ),
         child: SafeArea(
           child: ElevatedButton.icon(
-            onPressed: _update,
+            onPressed: () => saveOnce(_update),
             icon: const Icon(Icons.save),
             label: const Text('Update Credit Card'),
             style: ElevatedButton.styleFrom(

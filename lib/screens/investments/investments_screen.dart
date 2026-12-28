@@ -5,36 +5,21 @@ import 'package:intl/intl.dart';
 import '../../data/data_manager.dart';
 import '../../models/investment.dart';
 import '../../theme/app_colors.dart';
+import '../../utils/copy_item.dart';
+import '../../utils/deposit_math.dart';
 import '../../utils/excel_helper.dart';
+import '../../utils/form_validators.dart';
+import '../../widgets/app_logo.dart';
+import '../../widgets/bank_field.dart';
 import '../../widgets/empty_state.dart';
+import '../../widgets/soft_panel.dart';
 import '../../utils/money_format.dart';
-
-// ── Type metadata ─────────────────────────────────────────────────────────────
-
-class _TypeMeta {
-  final String label;
-  final IconData icon;
-  final Color color;
-  const _TypeMeta(this.label, this.icon, this.color);
-}
-
-const _typeMeta = <String, _TypeMeta>{
-  'mutual_fund': _TypeMeta('Mutual Fund',       Icons.auto_graph,       Color(0xFF8B5CF6)),
-  'sip':         _TypeMeta('SIP',               Icons.repeat,           Color(0xFF3B82F6)),
-  'stocks':      _TypeMeta('Stocks',            Icons.show_chart,       Color(0xFF16A34A)),
-  'gold':        _TypeMeta('Gold',              Icons.workspace_premium, Color(0xFFD97706)),
-  'silver':      _TypeMeta('Silver',            Icons.circle_outlined,  Color(0xFF6B7280)),
-  'fd':          _TypeMeta('Fixed Deposit',     Icons.lock_clock,       Color(0xFFF59E0B)),
-  'rd':          _TypeMeta('Recurring Deposit', Icons.savings,          Color(0xFF14B8A6)),
-  'ppf':         _TypeMeta('PPF',               Icons.account_balance,  Color(0xFF6366F1)),
-  'nps':         _TypeMeta('NPS',               Icons.elderly,          Color(0xFFEA580C)),
-  'bonds':       _TypeMeta('Bonds',             Icons.receipt_long,     Color(0xFF92400E)),
-  'crypto':      _TypeMeta('Crypto',            Icons.currency_bitcoin, Color(0xFFF97316)),
-  'other':       _TypeMeta('Other',             Icons.folder_open,      Color(0xFF6B7280)),
-};
-
-_TypeMeta _meta(String type) =>
-    _typeMeta[type] ?? const _TypeMeta('Other', Icons.folder_open, Color(0xFF6B7280));
+import 'add_amount_sheet.dart';
+import 'deposit_growth.dart';
+import 'investment_details.dart';
+import 'investment_filter.dart';
+import 'investment_groups.dart';
+import 'portfolio_card.dart';
 
 // ── Main screen ───────────────────────────────────────────────────────────────
 
@@ -42,10 +27,18 @@ class InvestmentsScreen extends StatefulWidget {
   final String currency;
   final VoidCallback? onChanged;
 
+  /// Shown until the latest have loaded.
+  final List<Investment> investments;
+
+  /// Shows only this kind of investment. Null shows them all.
+  final String? type;
+
   const InvestmentsScreen({
     super.key,
     required this.currency,
     this.onChanged,
+    this.type,
+    this.investments = const [],
   });
 
   @override
@@ -56,14 +49,22 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
   List<Investment> _investments = [];
   StreamSubscription<List<Investment>>? _sub;
 
+  /// A tab chooses one type; the filter sheet can choose several.
+  InvestmentFilter _filter = const InvestmentFilter();
+  InvestmentGrouping _by = InvestmentGrouping.type;
+
+  /// Groups the user opened or closed, by filter, grouping and name.
+  final Map<String, bool> _opened = {};
+
   @override
   void initState() {
     super.initState();
+    _investments = _ofThisType(widget.investments);
     _load();
     final stream = DataManager.watchInvestments();
     if (stream != null) {
       _sub = stream.listen((list) {
-        if (mounted) setState(() => _investments = list);
+        _show(list);
       });
     }
   }
@@ -76,8 +77,20 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
 
   Future<void> _load() async {
     final list = await DataManager.getInvestments();
-    if (mounted) setState(() => _investments = list);
+    // Firestore reads come back empty when they fail; keep what was shown.
+    if (list.isEmpty && _investments.length > 1) return;
+    _show(list);
   }
+
+  void _show(List<Investment> list) {
+    if (!mounted) return;
+    setState(() => _investments = _ofThisType(list));
+  }
+
+  List<Investment> _ofThisType(List<Investment> list) => [
+    for (final i in list)
+      if (widget.type == null || i.type == widget.type) i,
+  ];
 
   Future<void> _delete(Investment inv) async {
     final confirm = await showDialog<bool>(
@@ -104,14 +117,48 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
     widget.onChanged?.call();
   }
 
-  Future<void> _exportExcel() async {
+  Future<void> _addAmount(Investment inv) async {
+    final after = await showAddAmount(context, inv, widget.currency);
+    if (after == null) return;
+    await DataManager.saveInvestment(after);
+    await _load();
+    widget.onChanged?.call();
+  }
+
+  Future<void> _open(Investment inv) async {
+    final action = await showInvestmentDetails(
+      context,
+      inv,
+      widget.currency,
+      // Opened for one kind, the page doesn't know the rest.
+      portfolio: widget.type != null
+          ? 0
+          : _investments.fold(0.0, (s, i) => s + i.currentValue),
+    );
+    if (!mounted) return;
+    switch (action) {
+      case InvestmentAction.addAmount:
+        await _addAmount(inv);
+      case InvestmentAction.edit:
+        _openForm(inv);
+      case InvestmentAction.buyAgain:
+        _openForm(null, inv);
+      case InvestmentAction.copy:
+        _openForm(null, null, inv);
+      case InvestmentAction.delete:
+        await _delete(inv);
+      case null:
+    }
+  }
+
+  Future<void> _exportExcel(List<Investment> investments) async {
     showDialog(
       context: context,
       barrierDismissible: false,
       builder: (_) => const Center(child: CircularProgressIndicator()),
     );
     final filePath = await ExcelHelper.exportInvestments(
-        _investments, widget.currency);
+        investments, widget.currency);
     if (!mounted) return;
     Navigator.pop(context);
 
@@ -127,7 +174,7 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
       builder: (context) => AlertDialog(
         title: const Text('Export Successful'),
         content: Text(
-          'Exported ${_investments.length} investment${_investments.length == 1 ? '' : 's'}.\n\n$filePath',
+          'Exported ${investments.length} investment${investments.length == 1 ? '' : 's'}.\n\n$filePath',
         ),
         actions: [
           TextButton(
@@ -145,14 +192,22 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
     if (open == true) await ExcelHelper.openExcelFile(filePath);
   }
 
-  void _openForm([Investment? existing, Investment? prefill]) async {
+  void _openForm([
+    Investment? existing,
+    Investment? prefill,
+    Investment? copyFrom,
+  ]) async {
     await Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) => _InvestmentFormScreen(
+        builder: (_) => InvestmentFormScreen(
           currency: widget.currency,
           existing: existing,
           prefill: prefill,
+          copyFrom: copyFrom,
+          type:
+              widget.type ??
+              (_filter.types.length == 1 ? _filter.types.single : null),
         ),
       ),
     );
@@ -160,25 +215,24 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
     widget.onChanged?.call();
   }
 
+  /// The kinds held, in the order of the form.
+  List<String> get _types => [
+    for (final type in {...InvestmentMeta.all.keys, ..._investments.map((i) => i.type)})
+      if (_investments.any((i) => i.type == type)) type,
+  ];
+
   @override
   Widget build(BuildContext context) {
-    final totalInvested =
-        _investments.fold(0.0, (s, i) => s + i.investedAmount);
-    final totalCurrent =
-        _investments.fold(0.0, (s, i) => s + i.currentValue);
-    final totalGain = totalCurrent - totalInvested;
-    final gainPct =
-        totalInvested > 0 ? (totalGain / totalInvested * 100) : 0.0;
-
-    // Group by type
-    final grouped = <String, List<Investment>>{};
-    for (final inv in _investments) {
-      grouped.putIfAbsent(inv.type, () => []).add(inv);
-    }
-
+    final types = _types;
+    // The last one of a kind or bank may just have been deleted.
+    final filter = _filter.keeping(_investments);
+    final now = DateTime.now();
+    final shown = _investments.where((i) => filter.matches(i, now)).toList();
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Investments'),
+        title: LogoTitle(widget.type == null
+            ? 'Investments'
+            : Investment.typeLabel(widget.type!)),
         centerTitle: false,
         elevation: 0,
         flexibleSpace: Container(
@@ -187,11 +241,11 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
           ),
         ),
         actions: [
-          if (_investments.isNotEmpty)
+          if (shown.isNotEmpty)
             IconButton(
               tooltip: 'Export to Excel',
               icon: const Icon(Icons.download),
-              onPressed: _exportExcel,
+              onPressed: () => _exportExcel(shown),
             ),
         ],
       ),
@@ -202,44 +256,183 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
       ),
       body: _investments.isEmpty
           ? _emptyState()
-          : CustomScrollView(
-              slivers: [
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-                    child: _SummaryCard(
-                      totalInvested: totalInvested,
-                      totalCurrent: totalCurrent,
-                      totalGain: totalGain,
-                      gainPct: gainPct,
-                      count: _investments.length,
-                      currency: widget.currency,
-                    ),
+          : Column(
+              children: [
+                if (_investments.length > 1)
+                  Row(
+                    children: [
+                      Expanded(
+                        child: types.length > 1
+                            ? _tabs(types, filter)
+                            : const SizedBox.shrink(),
+                      ),
+                      InvestmentFilterButton(
+                        filter: filter,
+                        investments: _investments,
+                        currency: widget.currency,
+                        onChanged: (f) => setState(() => _filter = f),
+                      ),
+                      const SizedBox(width: 4),
+                    ],
                   ),
+                ActiveInvestmentFilters(
+                  filter: filter,
+                  investments: _investments,
+                  onChanged: (f) => setState(() => _filter = f),
                 ),
-                SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 100),
-                  sliver: SliverList(
-                    delegate: SliverChildBuilderDelegate(
-                      (context, index) {
-                        final type =
-                            grouped.keys.elementAt(index);
-                        final list = grouped[type]!;
-                        return _TypeSection(
-                          type: type,
-                          investments: list,
-                          currency: widget.currency,
-                          onEdit: _openForm,
-                          onDelete: _delete,
-                          onAddPurchase: (inv) => _openForm(null, inv),
-                        );
-                      },
-                      childCount: grouped.length,
-                    ),
-                  ),
+                Expanded(
+                  child: shown.isEmpty
+                      ? Center(
+                          child: EmptyState(
+                            icon: Icons.filter_list_off,
+                            title: 'Nothing matches this filter',
+                            actionLabel: 'Clear filter',
+                            onAction: () => setState(
+                              () => _filter = const InvestmentFilter(),
+                            ),
+                          ),
+                        )
+                      : _portfolio(shown, filter),
                 ),
               ],
             ),
+    );
+  }
+
+  Widget _tabs(List<String> types, InvestmentFilter filter) {
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.fromLTRB(16, 10, 8, 6),
+      child: Row(
+        children: [
+          for (final type in [null, ...types])
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: ChoiceChip(
+                showCheckmark: false,
+                avatar: type == null
+                    ? null
+                    : Icon(
+                        InvestmentMeta.of(type).icon,
+                        size: 18,
+                        color: InvestmentMeta.of(type).color,
+                      ),
+                label: Text(
+                  type == null
+                      ? 'All (${_investments.length})'
+                      : '${Investment.typeLabel(type)} (${_investments.where((i) => i.type == type).length})',
+                ),
+                selected: type == null
+                    ? filter.types.isEmpty
+                    : filter.types.contains(type),
+                onSelected: (_) => setState(
+                  () => _filter = filter.withTypes({?type}),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _portfolio(List<Investment> shown, InvestmentFilter filter) {
+    final tab = filter.types.length == 1 ? filter.types.single : null;
+    final all = tab == null && widget.type == null;
+    final by = all ? _by : InvestmentGrouping.within(shown);
+    final groups = InvestmentGroup.of(shown, by);
+    final folding = groups.where((g) => !g.isSingle).toList();
+    final total = groups.fold(0.0, (s, g) => s + g.value);
+    final narrowed = filter.isNarrowed;
+    String key(InvestmentGroup g) =>
+        '$tab|$narrowed|${by.name}|${g.key}';
+    // Nothing to choose between when there is only one, and whoever filters
+    // wants to see what it found.
+    bool isOpen(InvestmentGroup g) =>
+        _opened[key(g)] ?? (groups.length == 1 || narrowed);
+    final allOpen = folding.every(isOpen);
+    return ListView(
+      key: PageStorageKey('$tab'),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
+      children: [
+        PortfolioCard(
+          label: tab != null
+              ? Investment.typeLabel(tab)
+              : narrowed
+              ? 'Filtered investments'
+              : 'Portfolio value',
+          shown: shown,
+          all: _investments,
+          currency: widget.currency,
+        ),
+        const SizedBox(height: 14),
+        if ((all && shown.length > 1) || folding.length > 1) ...[
+          Row(
+            children: [
+              Expanded(
+                child: all && shown.length > 1
+                    ? SegmentedButton<InvestmentGrouping>(
+                        showSelectedIcon: false,
+                        style: const ButtonStyle(
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        segments: const [
+                          ButtonSegment(
+                            value: InvestmentGrouping.type,
+                            label: FittedBox(child: Text('By type')),
+                          ),
+                          ButtonSegment(
+                            value: InvestmentGrouping.holder,
+                            label: FittedBox(child: Text('By bank / broker')),
+                          ),
+                        ],
+                        selected: {_by},
+                        onSelectionChanged: (s) =>
+                            setState(() => _by = s.single),
+                      )
+                    : const Text(
+                        'Holdings',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+              ),
+              if (folding.length > 1)
+                IconButton(
+                  tooltip: allOpen ? 'Collapse all' : 'Expand all',
+                  onPressed: () => setState(() {
+                    for (final g in folding) {
+                      _opened[key(g)] = !allOpen;
+                    }
+                  }),
+                  icon: Icon(allOpen ? Icons.unfold_less : Icons.unfold_more),
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+        ],
+        for (final g in groups)
+          if (g.isSingle)
+            SoftPanel(
+              child: InvestmentRow(
+                investment: g.items.single,
+                currency: widget.currency,
+                onOpen: _open,
+              ),
+            )
+          else
+            InvestmentGroupCard(
+              key: ValueKey(key(g)),
+              group: g,
+              total: total,
+              currency: widget.currency,
+              open: isOpen(g),
+              showKind: all,
+              onToggle: () =>
+                  setState(() => _opened[key(g)] = !isOpen(g)),
+              onOpen: _open,
+            ),
+      ],
     );
   }
 
@@ -256,637 +449,36 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
   }
 }
 
-// ── Summary card ──────────────────────────────────────────────────────────────
-
-class _SummaryCard extends StatelessWidget {
-  final double totalInvested;
-  final double totalCurrent;
-  final double totalGain;
-  final double gainPct;
-  final int count;
-  final String currency;
-
-  const _SummaryCard({
-    required this.totalInvested,
-    required this.totalCurrent,
-    required this.totalGain,
-    required this.gainPct,
-    required this.count,
-    required this.currency,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final gainColor = totalGain >= 0
-        ? AppColors.income(context)
-        : AppColors.expense(context);
-    return Card(
-      elevation: 0,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-      child: Container(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            colors: [
-              cs.primary.withValues(alpha: 0.15),
-              cs.secondary.withValues(alpha: 0.10),
-            ],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-          ),
-          borderRadius: BorderRadius.circular(20),
-        ),
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          children: [
-            Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    gradient: HeaderColors.gradientOf(context),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: const Icon(Icons.show_chart,
-                      color: Colors.white, size: 20),
-                ),
-                const SizedBox(width: 12),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Portfolio Overview',
-                        style: Theme.of(context)
-                            .textTheme
-                            .titleMedium
-                            ?.copyWith(fontWeight: FontWeight.bold)),
-                    Text('$count investment${count != 1 ? 's' : ''}',
-                        style: TextStyle(
-                            fontSize: 12,
-                            color: cs.onSurface.withValues(alpha: 0.6))),
-                  ],
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            Row(
-              children: [
-                Expanded(
-                    child: _chip('Invested', totalInvested,
-                        cs.primary, currency)),
-                const SizedBox(width: 8),
-                Expanded(
-                    child: _chip('Current', totalCurrent,
-                        cs.onSurface, currency)),
-                const SizedBox(width: 8),
-                Expanded(
-                    child: _gainChip(
-                        totalGain, gainPct, gainColor, currency)),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _chip(String label, double amount, Color color, String currency) {
-    return Container(
-      padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 6),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.1),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: color.withValues(alpha: 0.3), width: 1.5),
-      ),
-      child: Column(
-        children: [
-          Text(label,
-              style: TextStyle(
-                  fontSize: 10,
-                  color: color.withValues(alpha: 0.85),
-                  fontWeight: FontWeight.w600)),
-          const SizedBox(height: 3),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Text(formatMoney(amount, currency, decimals: 0),
-                style: TextStyle(
-                    fontSize: 13, fontWeight: FontWeight.bold, color: color)),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _gainChip(
-      double gain, double pct, Color color, String currency) {
-    return Container(
-      padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 6),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.1),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: color.withValues(alpha: 0.3), width: 1.5),
-      ),
-      child: Column(
-        children: [
-          Text('Gain/Loss',
-              style: TextStyle(
-                  fontSize: 10,
-                  color: color.withValues(alpha: 0.85),
-                  fontWeight: FontWeight.w600)),
-          const SizedBox(height: 3),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Text('${gain >= 0 ? '+' : ''}${formatMoney(gain, currency, decimals: 0)}',
-                style: TextStyle(
-                    fontSize: 13, fontWeight: FontWeight.bold, color: color)),
-          ),
-          Text('${pct >= 0 ? '+' : ''}${pct.toStringAsFixed(1)}%',
-              style: TextStyle(fontSize: 9, color: color)),
-        ],
-      ),
-    );
-  }
-}
-
-// ── Type section ──────────────────────────────────────────────────────────────
-
-class _TypeSection extends StatelessWidget {
-  final String type;
-  final List<Investment> investments;
-  final String currency;
-  final void Function(Investment) onEdit;
-  final void Function(Investment) onDelete;
-  final void Function(Investment) onAddPurchase;
-
-  const _TypeSection({
-    required this.type,
-    required this.investments,
-    required this.currency,
-    required this.onEdit,
-    required this.onDelete,
-    required this.onAddPurchase,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final meta = _meta(type);
-    final sectionCurrent =
-        investments.fold(0.0, (s, i) => s + i.currentValue);
-
-    // Group by name so multiple lots of the same stock/fund are shown together
-    final byName = <String, List<Investment>>{};
-    for (final inv in investments) {
-      byName.putIfAbsent(inv.name, () => []).add(inv);
-    }
-    // Sort each group by purchase date ascending
-    for (final list in byName.values) {
-      list.sort((a, b) => a.startDate.compareTo(b.startDate));
-    }
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 20),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Section header
-          Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(6),
-                decoration: BoxDecoration(
-                    color: meta.color.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(8)),
-                child: Icon(meta.icon, color: meta.color, size: 16),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(meta.label,
-                    style: const TextStyle(
-                        fontWeight: FontWeight.bold, fontSize: 14)),
-              ),
-              Text(
-                formatMoney(sectionCurrent, currency, decimals: 0),
-                style: TextStyle(
-                    fontWeight: FontWeight.bold,
-                    fontSize: 13,
-                    color: meta.color),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          ...byName.entries.map((entry) {
-            final name = entry.key;
-            final lots = entry.value;
-            if (lots.length == 1) {
-              // Single lot — show card as normal
-              final inv = lots.first;
-              return _InvestmentCard(
-                investment: inv,
-                currency: currency,
-                onEdit: () => onEdit(inv),
-                onDelete: () => onDelete(inv),
-                onAddPurchase: () => onAddPurchase(inv),
-              );
-            }
-            // Multiple lots — show group header + individual lot cards
-            final groupInvested =
-                lots.fold(0.0, (s, i) => s + i.investedAmount);
-            final groupCurrent =
-                lots.fold(0.0, (s, i) => s + i.currentValue);
-            final groupGain = groupCurrent - groupInvested;
-            final groupGainColor = groupGain >= 0
-                ? AppColors.income(context)
-                : AppColors.expense(context);
-            return Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // Group header
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 14, vertical: 10),
-                    decoration: BoxDecoration(
-                      color: meta.color.withValues(alpha: 0.08),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(
-                          color: meta.color.withValues(alpha: 0.2)),
-                    ),
-                    child: Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.all(6),
-                          decoration: BoxDecoration(
-                              color: meta.color.withValues(alpha: 0.15),
-                              borderRadius: BorderRadius.circular(8)),
-                          child:
-                              Icon(meta.icon, color: meta.color, size: 15),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(name,
-                                  style: const TextStyle(
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 13)),
-                              Text('${lots.length} lots',
-                                  style: TextStyle(
-                                      fontSize: 11,
-                                      color: Theme.of(context)
-                                          .colorScheme
-                                          .onSurface
-                                          .withValues(alpha: 0.55))),
-                            ],
-                          ),
-                        ),
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [
-                            Text(
-                              formatMoney(groupCurrent, currency, decimals: 0),
-                              style: const TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 13),
-                            ),
-                            Text(
-                              '${groupGain >= 0 ? '+' : ''}${formatMoney(groupGain, currency, decimals: 0)}',
-                              style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w600,
-                                  color: groupGainColor),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  // Individual lot cards
-                  ...lots.map((inv) => Padding(
-                        padding: const EdgeInsets.only(left: 12),
-                        child: _InvestmentCard(
-                          investment: inv,
-                          currency: currency,
-                          showNameAsLotDate: true,
-                          onEdit: () => onEdit(inv),
-                          onDelete: () => onDelete(inv),
-                          onAddPurchase: () => onAddPurchase(inv),
-                        ),
-                      )),
-                ],
-              ),
-            );
-          }),
-        ],
-      ),
-    );
-  }
-}
-
-// ── Investment card ───────────────────────────────────────────────────────────
-
-class _InvestmentCard extends StatelessWidget {
-  final Investment investment;
-  final String currency;
-  final VoidCallback onEdit;
-  final VoidCallback onDelete;
-  final VoidCallback onAddPurchase;
-  /// When true (inside a multi-lot group), hide the name and show only the date as the header.
-  final bool showNameAsLotDate;
-
-  const _InvestmentCard({
-    required this.investment,
-    required this.currency,
-    required this.onEdit,
-    required this.onDelete,
-    required this.onAddPurchase,
-    this.showNameAsLotDate = false,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final meta = _meta(investment.type);
-    final cs = Theme.of(context).colorScheme;
-    final gainColor = investment.isPositive
-        ? AppColors.income(context)
-        : AppColors.expense(context);
-
-    return Card(
-      margin: const EdgeInsets.only(bottom: 10),
-      elevation: 0,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: BorderSide(
-            color: meta.color.withValues(alpha: 0.25), width: 1.5),
-      ),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: onEdit,
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                        color: meta.color.withValues(alpha: 0.15),
-                        borderRadius: BorderRadius.circular(10)),
-                    child: Icon(meta.icon, color: meta.color, size: 18),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        if (showNameAsLotDate)
-                          // In a multi-lot group, show the purchase date as the card title
-                          Row(
-                            children: [
-                              Icon(Icons.calendar_today,
-                                  size: 12,
-                                  color: cs.onSurface.withValues(alpha: 0.55)),
-                              const SizedBox(width: 4),
-                              Text(
-                                DateFormat('dd MMM yyyy')
-                                    .format(investment.startDate),
-                                style: const TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 13),
-                              ),
-                            ],
-                          )
-                        else
-                          Text(investment.name,
-                              style: const TextStyle(
-                                  fontWeight: FontWeight.bold, fontSize: 14),
-                              overflow: TextOverflow.ellipsis),
-                        if (!showNameAsLotDate && investment.fundName != null)
-                          Text(investment.fundName!,
-                              style: TextStyle(
-                                  fontSize: 11,
-                                  color: cs.onSurface.withValues(alpha: 0.55)),
-                              overflow: TextOverflow.ellipsis),
-                        if (!showNameAsLotDate && investment.symbol != null)
-                          Text(investment.symbol!,
-                              style: TextStyle(
-                                  fontSize: 11,
-                                  color: cs.onSurface.withValues(alpha: 0.55))),
-                        if (!showNameAsLotDate)
-                          // Show purchase date on single-lot cards too
-                          Row(
-                            children: [
-                              Icon(Icons.calendar_today,
-                                  size: 11,
-                                  color: cs.onSurface.withValues(alpha: 0.45)),
-                              const SizedBox(width: 3),
-                              Text(
-                                DateFormat('dd MMM yyyy')
-                                    .format(investment.startDate),
-                                style: TextStyle(
-                                    fontSize: 11,
-                                    color: cs.onSurface.withValues(alpha: 0.55)),
-                              ),
-                            ],
-                          ),
-                      ],
-                    ),
-                  ),
-                  PopupMenuButton<String>(
-                    onSelected: (v) {
-                      if (v == 'add') onAddPurchase();
-                      if (v == 'edit') onEdit();
-                      if (v == 'delete') onDelete();
-                    },
-                    itemBuilder: (_) => [
-                      PopupMenuItem(
-                          value: 'add',
-                          child: Row(children: [
-                            Icon(Icons.add_circle_outline,
-                                size: 18, color: cs.primary),
-                            const SizedBox(width: 8),
-                            Text('Add Purchase',
-                                style: TextStyle(color: cs.primary)),
-                          ])),
-                      const PopupMenuItem(
-                          value: 'edit',
-                          child: Row(children: [
-                            Icon(Icons.edit_outlined, size: 18),
-                            SizedBox(width: 8),
-                            Text('Edit'),
-                          ])),
-                      PopupMenuItem(
-                          value: 'delete',
-                          child: Row(children: [
-                            Icon(Icons.delete_outline,
-                                size: 18, color: AppColors.expense(context)),
-                            const SizedBox(width: 8),
-                            Text('Delete',
-                                style: TextStyle(
-                                    color: AppColors.expense(context))),
-                          ])),
-                    ],
-                    icon: Icon(Icons.more_vert,
-                        size: 20, color: cs.onSurface.withValues(alpha: 0.55)),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                      child: _amtCol(context, 'Invested',
-                          investment.investedAmount, meta.color, currency)),
-                  Expanded(
-                      child: _amtCol(context, 'Current Value',
-                          investment.currentValue, cs.onSurface, currency)),
-                  Expanded(
-                      child: _gainCol(context, investment.gainLoss,
-                          investment.gainLossPct, gainColor, currency)),
-                ],
-              ),
-              if (investment.type == 'sip' && investment.sipAmount != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Row(
-                    children: [
-                      Icon(Icons.repeat,
-                          size: 13, color: cs.onSurface.withValues(alpha: 0.55)),
-                      const SizedBox(width: 4),
-                      Text(
-                        '${formatMoney(investment.sipAmount!, currency, decimals: 0)}/month'
-                        '${investment.sipDate != null ? ' · ${_ordinal(investment.sipDate!)}' : ''}',
-                        style: TextStyle(
-                            fontSize: 11,
-                            color: cs.onSurface.withValues(alpha: 0.55)),
-                      ),
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 6, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: investment.isSipActive
-                              ? AppColors.income(context).withValues(alpha: 0.1)
-                              : cs.onSurface.withValues(alpha: 0.08),
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Text(
-                          investment.isSipActive ? 'Active' : 'Paused',
-                          style: TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.bold,
-                              color: investment.isSipActive
-                                  ? AppColors.income(context)
-                                  : cs.onSurface.withValues(alpha: 0.55)),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              if (investment.maturityDate != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: Row(
-                    children: [
-                      Icon(Icons.event,
-                          size: 13, color: cs.onSurface.withValues(alpha: 0.55)),
-                      const SizedBox(width: 4),
-                      Text(
-                        'Matures: ${DateFormat('dd MMM yyyy').format(investment.maturityDate!)}',
-                        style: TextStyle(
-                            fontSize: 11,
-                            color: cs.onSurface.withValues(alpha: 0.55)),
-                      ),
-                    ],
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _amtCol(
-      BuildContext context, String label, double amount, Color color, String currency) {
-    final cs = Theme.of(context).colorScheme;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(label,
-            style: TextStyle(
-                fontSize: 10,
-                color: cs.onSurface.withValues(alpha: 0.55),
-                fontWeight: FontWeight.w500)),
-        const SizedBox(height: 2),
-        Text(formatMoney(amount, currency, decimals: 0),
-            style: TextStyle(
-                fontSize: 13, fontWeight: FontWeight.bold, color: color)),
-      ],
-    );
-  }
-
-  Widget _gainCol(
-      BuildContext context, double gain, double pct, Color color, String currency) {
-    final cs = Theme.of(context).colorScheme;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text('Gain/Loss',
-            style: TextStyle(
-                fontSize: 10,
-                color: cs.onSurface.withValues(alpha: 0.55),
-                fontWeight: FontWeight.w500)),
-        const SizedBox(height: 2),
-        Text(
-          '${gain >= 0 ? '+' : ''}${formatMoney(gain, currency, decimals: 0)}',
-          style: TextStyle(
-              fontSize: 13, fontWeight: FontWeight.bold, color: color),
-        ),
-        Text('${pct >= 0 ? '+' : ''}${pct.toStringAsFixed(1)}%',
-            style: TextStyle(fontSize: 10, color: color)),
-      ],
-    );
-  }
-
-  String _ordinal(int n) {
-    if (n >= 11 && n <= 13) return '${n}th';
-    switch (n % 10) {
-      case 1:
-        return '${n}st';
-      case 2:
-        return '${n}nd';
-      case 3:
-        return '${n}rd';
-      default:
-        return '${n}th';
-    }
-  }
-}
-
 // ── Add / Edit form ───────────────────────────────────────────────────────────
 
-class _InvestmentFormScreen extends StatefulWidget {
+/// Adds an investment, or edits [existing].
+class InvestmentFormScreen extends StatefulWidget {
   final String currency;
   final Investment? existing;
   /// When set, pre-fills static details (name, type, symbol, fund, etc.)
   /// but leaves financial/date fields blank for a new purchase lot.
   final Investment? prefill;
 
-  const _InvestmentFormScreen({
+  /// Fills the whole form in from this one, for a new investment.
+  final Investment? copyFrom;
+
+  /// What a brand new investment starts as.
+  final String? type;
+
+  const InvestmentFormScreen({
+    super.key,
     required this.currency,
     this.existing,
     this.prefill,
+    this.copyFrom,
+    this.type,
   });
 
   @override
-  State<_InvestmentFormScreen> createState() => _InvestmentFormScreenState();
+  State<InvestmentFormScreen> createState() => _InvestmentFormScreenState();
 }
 
-class _InvestmentFormScreenState extends State<_InvestmentFormScreen> {
+class _InvestmentFormScreenState extends State<InvestmentFormScreen> {
   final _formKey = GlobalKey<FormState>();
   late String _type;
   late TextEditingController _name;
@@ -894,26 +486,30 @@ class _InvestmentFormScreenState extends State<_InvestmentFormScreen> {
   late TextEditingController _current;
   late TextEditingController _fundName;
   late TextEditingController _folio;
+  late TextEditingController _heldWith;
   late TextEditingController _units;
   late TextEditingController _nav;
   late TextEditingController _sipAmount;
   late TextEditingController _sipDate;
+  late TextEditingController _rate;
+  late Compounding _compounding;
   late TextEditingController _symbol;
   late TextEditingController _avgPrice;
   late TextEditingController _notes;
   late DateTime _startDate;
   DateTime? _maturityDate;
+  List<AddedAmount> _added = [];
   bool _sipActive = true;
   bool _saving = false;
 
   @override
   void initState() {
     super.initState();
-    final e = widget.existing;
+    final e = widget.existing ?? widget.copyFrom;
     // p is the prefill source (static details from an existing lot)
     final p = widget.prefill;
 
-    _type = e?.type ?? p?.type ?? 'mutual_fund';
+    _type = e?.type ?? p?.type ?? widget.type ?? 'mutual_fund';
     _name = TextEditingController(text: e?.name ?? p?.name ?? '');
 
     // Financial fields: filled only when editing, blank for a new lot
@@ -929,12 +525,21 @@ class _InvestmentFormScreenState extends State<_InvestmentFormScreen> {
     // Static details: copied from existing or prefill
     _fundName =
         TextEditingController(text: e?.fundName ?? p?.fundName ?? '');
+    _heldWith =
+        TextEditingController(text: e?.heldWith ?? p?.heldWith ?? '');
     _folio =
         TextEditingController(text: e?.folioNumber ?? p?.folioNumber ?? '');
     _sipAmount = TextEditingController(
         text: (e?.sipAmount ?? p?.sipAmount) != null
             ? editableNumber(e?.sipAmount ?? p!.sipAmount)
             : '');
+    _rate = TextEditingController(
+        text: editableNumber(e?.interestRate ?? p?.interestRate));
+    _compounding =
+        e?.compounding ?? p?.compounding ?? Compounding.quarterly;
+    for (final c in [_invested, _sipAmount, _rate]) {
+      c.addListener(_recalculate);
+    }
     _sipDate = TextEditingController(
         text: (e?.sipDate ?? p?.sipDate)?.toString() ?? '');
     _symbol =
@@ -946,24 +551,59 @@ class _InvestmentFormScreenState extends State<_InvestmentFormScreen> {
     // Date: today for a new purchase lot, preserved when editing
     _startDate = e?.startDate ?? DateTime.now();
     _maturityDate = e?.maturityDate ?? p?.maturityDate;
+    _added = e?.added ?? [];
     _sipActive = e?.isSipActive ?? p?.isSipActive ?? true;
+    _recalculate();
   }
 
   @override
   void dispose() {
     for (final c in [
       _name, _invested, _current, _fundName, _folio,
-      _units, _nav, _sipAmount, _sipDate, _symbol, _avgPrice, _notes
+      _units, _nav, _sipAmount, _sipDate, _symbol, _avgPrice, _notes, _rate,
+      _heldWith
     ]) {
       c.dispose();
     }
     super.dispose();
   }
 
-  Future<void> _save() async {
-    if (!_formKey.currentState!.validate()) return;
-    setState(() => _saving = true);
-    final inv = Investment(
+  /// The deposit as typed so far, or null while something is missing.
+  Deposit? get _deposit => _typed.deposit;
+
+  /// Fills in the amounts that follow from the rest of the form.
+  void _recalculate() {
+    final deposit = _deposit;
+    if (deposit != null) {
+      final today = DateTime.now();
+      void set(TextEditingController c, double amount) {
+        final text = editableNumber(amount);
+        if (c.text != text) c.text = text;
+      }
+
+      set(_current, deposit.valueOn(today));
+      if (deposit.recurring) set(_invested, deposit.investedOn(today));
+    }
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _addAmount() async {
+    final after = await showAddAmount(context, _typed, widget.currency);
+    if (after != null && mounted) _fillAmounts(after);
+  }
+
+  /// Shows the amounts of [after], which had one added or removed.
+  void _fillAmounts(Investment after) {
+    _added = after.added;
+    _invested.text = editableNumber(after.investedAmount);
+    _current.text = editableNumber(after.currentValue);
+    _units.text = after.units?.toString() ?? '';
+    _avgPrice.text = after.avgBuyPrice?.toString() ?? '';
+    _recalculate();
+  }
+
+  Investment get _typed {
+    return Investment(
       id: widget.existing?.id ??
           DateTime.now().millisecondsSinceEpoch.toString(),
       name: _name.text.trim(),
@@ -972,7 +612,9 @@ class _InvestmentFormScreenState extends State<_InvestmentFormScreen> {
       currentValue: double.tryParse(_current.text) ?? 0,
       startDate: _startDate,
       maturityDate: _maturityDate,
+      added: _added,
       fundName: _fundName.text.trim().isEmpty ? null : _fundName.text.trim(),
+      heldWith: _heldWith.text.trim().isEmpty ? null : _heldWith.text.trim(),
       folioNumber: _folio.text.trim().isEmpty ? null : _folio.text.trim(),
       units: double.tryParse(_units.text),
       nav: double.tryParse(_nav.text),
@@ -984,24 +626,52 @@ class _InvestmentFormScreenState extends State<_InvestmentFormScreen> {
       notes: _notes.text.trim().isEmpty ? null : _notes.text.trim(),
       profileId: widget.existing?.profileId,
       createdAt: widget.existing?.createdAt,
+      interestRate: double.tryParse(_rate.text),
+      compounding: _compounding,
     );
+  }
+
+  Future<void> _save() async {
+    if (!_formKey.currentState!.validate()) return;
+    if (_saving) return;
+    setState(() => _saving = true);
+    final inv = _typed;
+    if (widget.copyFrom != null &&
+        (await DataManager.getInvestments()).any(
+          (o) => investmentKey(o) == investmentKey(inv),
+        )) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      showSameItem(
+        context,
+        inv.name,
+        'name, amount, dates or who it is held with',
+      );
+      return;
+    }
     await DataManager.saveInvestment(inv);
-    if (mounted) Navigator.pop(context);
+    if (mounted) Navigator.pop(context, true);
   }
 
   @override
   Widget build(BuildContext context) {
     final isEdit = widget.existing != null;
     final isNewLot = widget.prefill != null && !isEdit;
+    final label = Investment.heldWithLabel(_type);
     final showFund = _type == 'mutual_fund' || _type == 'sip';
     final showSip = _type == 'sip';
     final showMaturity = _type == 'fd' || _type == 'rd' || _type == 'bonds';
+    final isDeposit = _type == 'fd' || _type == 'rd';
+    final deposit = _deposit;
     final showStock = _type == 'stocks' || _type == 'crypto';
+    final totalAdded = _added.fold(0.0, (s, a) => s + a.amount);
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(isEdit
+        title: LogoTitle(isEdit
             ? 'Edit Investment'
+            : widget.copyFrom != null
+            ? 'Copy Investment'
             : isNewLot
                 ? 'Add Purchase — ${widget.prefill!.name}'
                 : 'Add Investment'),
@@ -1015,6 +685,16 @@ class _InvestmentFormScreenState extends State<_InvestmentFormScreen> {
           ),
         ),
         actions: [
+          if (isEdit)
+            CopyButton(
+              onPressed: () => openCopy(
+                context,
+                InvestmentFormScreen(
+                  currency: widget.currency,
+                  copyFrom: widget.existing,
+                ),
+              ),
+            ),
           TextButton(
             onPressed: _saving ? null : _save,
             child: _saving
@@ -1042,7 +722,7 @@ class _InvestmentFormScreenState extends State<_InvestmentFormScreen> {
             Wrap(
               spacing: 8,
               runSpacing: 8,
-              children: _typeMeta.entries.map((e) {
+              children: InvestmentMeta.all.entries.map((e) {
                 final selected = _type == e.key;
                 return ChoiceChip(
                   label: Text(e.value.label),
@@ -1055,7 +735,10 @@ class _InvestmentFormScreenState extends State<_InvestmentFormScreen> {
                       color: selected ? Colors.white : null,
                       fontWeight: selected ? FontWeight.bold : null,
                       fontSize: 12),
-                  onSelected: (_) => setState(() => _type = e.key),
+                  onSelected: (_) {
+                    _type = e.key;
+                    _recalculate();
+                  },
                 );
               }).toList(),
             ),
@@ -1067,17 +750,51 @@ class _InvestmentFormScreenState extends State<_InvestmentFormScreen> {
             _field(_name, 'Name *', validator: (v) =>
                 v == null || v.trim().isEmpty ? 'Required' : null),
             const SizedBox(height: 12),
+              if (Investment.heldWithBank(_type))
+                BankField(
+                  controller: _heldWith,
+                  decoration: InputDecoration(
+                    labelText: label,
+                    border: const OutlineInputBorder(),
+                    prefixIcon: const Icon(Icons.account_balance, size: 18),
+                    isDense: true,
+                  ),
+                )
+              else if (Investment.heldWithBroker(_type))
+                BankField.broker(
+                  controller: _heldWith,
+                  decoration: InputDecoration(
+                    labelText: label,
+                    border: const OutlineInputBorder(),
+                    prefixIcon: const Icon(Icons.storefront, size: 18),
+                    isDense: true,
+                  ),
+                )
+              else
+                _field(_heldWith, label),
+            const SizedBox(height: 12),
             Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(
-                    child: _field(_invested, 'Invested Amount *',
+                    child: _field(_invested,
+                        _type == 'rd' ? 'Invested So Far *' : 'Invested Amount *',
+                        readOnly: deposit?.recurring ?? false,
                         prefix: widget.currency,
                         keyboardType: TextInputType.number,
-                        validator: (v) =>
-                            double.tryParse(v ?? '') == null ? 'Required' : null)),
+                        helper: totalAdded > 0
+                            ? 'With ${formatMoney(totalAdded, widget.currency, decimals: 0)} added later'
+                            : null,
+                        validator: (v) => switch (double.tryParse(v ?? '')) {
+                              null => 'Required',
+                              final all when all < totalAdded =>
+                                'Less than was added later',
+                              _ => null,
+                            })),
                 const SizedBox(width: 12),
                 Expanded(
                     child: _field(_current, 'Current Value *',
+                        readOnly: deposit != null,
                         prefix: widget.currency,
                         keyboardType: TextInputType.number,
                         validator: (v) =>
@@ -1096,7 +813,9 @@ class _InvestmentFormScreenState extends State<_InvestmentFormScreen> {
                         firstDate: DateTime(2000),
                         lastDate: DateTime.now(),
                       );
-                      if (d != null) setState(() => _startDate = d);
+                      if (d == null) return;
+                      _startDate = d;
+                      _recalculate();
                     },
                     child: InputDecorator(
                       decoration: const InputDecoration(
@@ -1122,7 +841,9 @@ class _InvestmentFormScreenState extends State<_InvestmentFormScreen> {
                               : _startDate,
                           lastDate: DateTime(2100),
                         );
-                        if (d != null) setState(() => _maturityDate = d);
+                        if (d == null) return;
+                        _maturityDate = d;
+                        _recalculate();
                       },
                       child: InputDecorator(
                         decoration: const InputDecoration(
@@ -1138,6 +859,79 @@ class _InvestmentFormScreenState extends State<_InvestmentFormScreen> {
                 ],
               ],
             ),
+
+            // ── Extra amounts ───────────────────────────────────────────────
+            if (isEdit || _added.isNotEmpty) ...[
+              const SizedBox(height: 20),
+              _label('Extra Amounts'),
+              const SizedBox(height: 8),
+              AddedAmounts(
+                added: _added,
+                currency: widget.currency,
+                onAdd: _addAmount,
+                onRemove: (a) => _fillAmounts(_typed.removing(a)),
+              ),
+            ],
+
+            // ── FD / RD interest ────────────────────────────────────────────
+            if (isDeposit) ...[
+              const SizedBox(height: 20),
+              _label('Interest'),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  if (_type == 'rd') ...[
+                    Expanded(
+                      child: _field(_sipAmount, 'Monthly Deposit',
+                          prefix: widget.currency,
+                          keyboardType: TextInputType.number,
+                          validator: validateOptionalNotNegative),
+                    ),
+                    const SizedBox(width: 12),
+                  ],
+                  Expanded(
+                    child: _field(_rate, 'Interest Rate (% a year)',
+                        keyboardType: TextInputType.number,
+                        validator: validateOptionalNotNegative),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              const Text('Interest is added', style: TextStyle(fontSize: 12)),
+              const SizedBox(height: 4),
+              Wrap(
+                spacing: 8,
+                children: [
+                  for (final c in Compounding.values)
+                    ChoiceChip(
+                      label: Text(c.label),
+                      selected: _compounding == c,
+                      onSelected: (_) {
+                        _compounding = c;
+                        _recalculate();
+                      },
+                    ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              if (deposit != null)
+                DepositGrowth(deposit: deposit, currency: widget.currency)
+              else
+                Text(
+                  _type == 'rd'
+                      ? 'Fill in the monthly deposit, rate and maturity date to '
+                          'work out the amounts.'
+                      : 'Fill in the invested amount, rate and maturity date '
+                          'to work out the amounts.',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: Theme.of(context)
+                        .colorScheme
+                        .onSurface
+                        .withValues(alpha: 0.65),
+                  ),
+                ),
+            ],
 
             // ── Fund details ─────────────────────────────────────────────
             if (showFund) ...[
@@ -1230,17 +1024,23 @@ class _InvestmentFormScreenState extends State<_InvestmentFormScreen> {
     TextInputType? keyboardType,
     String? Function(String?)? validator,
     int maxLines = 1,
+    bool readOnly = false,
+    String? helper,
   }) {
     return TextFormField(
       controller: ctrl,
       keyboardType: keyboardType,
       maxLines: maxLines,
+      readOnly: readOnly,
       validator: validator,
       decoration: InputDecoration(
         labelText: label,
         border: const OutlineInputBorder(),
         prefixText: prefix,
         isDense: true,
+        helperText: helper ?? (readOnly ? 'Worked out below' : null),
+        helperMaxLines: 2,
+        errorMaxLines: 2,
       ),
     );
   }

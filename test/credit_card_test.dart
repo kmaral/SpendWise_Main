@@ -3,7 +3,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:spendwise/data/data_manager.dart';
 import 'package:spendwise/models/models.dart';
+import 'package:spendwise/screens/accounts/accounts_screens.dart';
 import 'package:spendwise/screens/cards/cards_screens.dart';
+import 'package:spendwise/screens/transactions/transactions_screens.dart';
 import 'package:spendwise/services/transaction_balance_service.dart';
 
 Transaction txn(
@@ -129,7 +131,7 @@ void main() {
     expect(await DataManager.getCreditCards(), hasLength(2));
   });
 
-  testWidgets('PAID records the payment and refreshes the list', (
+  testWidgets('a card shows all its details, and no payment button', (
     tester,
   ) async {
     final overdue = card(due: DateTime.now().subtract(const Duration(days: 3)));
@@ -138,13 +140,88 @@ void main() {
       tester,
       CreditCardsScreen(cards: [overdue], currency: '₹', onChanged: () {}),
     );
-    await tester.tap(find.text('PAID'));
+    expect(find.text('Record payment'), findsNothing);
+    expect(find.textContaining('Overdue since'), findsOneWidget);
+    await tester.tap(find.text('Visa'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextFormField), '400');
-    await tester.tap(find.text('Save'));
+    for (final t in ['Available', '₹9,000.00', 'Credit limit', '10.0%']) {
+      expect(find.text(t), findsWidgets, reason: t);
+    }
+    expect(find.textContaining('3 days ago'), findsOneWidget);
+    expect(find.textContaining('ayment'), findsNothing);
+    await tester.tap(find.text('Edit'));
     await tester.pumpAndSettle();
-    expect(find.text('₹600.00'), findsOneWidget);
-    expect(find.text('₹9,400.00'), findsOneWidget);
-    expect(find.text('OVERDUE'), findsNothing);
+    expect(find.byType(EditCreditCardScreen), findsOneWidget);
+  });
+
+  testWidgets('cards are listed as accounts and open there', (tester) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 1.4;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    var changes = 0;
+    await pump(
+      tester,
+      Scaffold(
+        body: AccountsScreen(
+          accounts: const [],
+          creditCards: [card()],
+          currency: '₹',
+          onChanged: () => changes++,
+        ),
+      ),
+    );
+    expect(find.text('10% used'), findsOneWidget);
+    expect(find.text('Pay'), findsNothing);
+    await tester.tap(find.text('Visa'));
+    await tester.pumpAndSettle();
+    await tester.tapAt(const Offset(10, 10)); // Only looked at.
+    await tester.pumpAndSettle();
+    expect(changes, 0);
+    await tester.tap(find.text('Visa'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Edit'));
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(changes, 1);
+  });
+
+  testWidgets('Credit Card is an account type and opens the card form', (
+    tester,
+  ) async {
+    await pump(tester, const AddAccountScreen(currency: '₹', creditCards: []));
+    Future<void> choose() async {
+      await tester.tap(find.text('Cash'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Credit Card').last);
+      await tester.pumpAndSettle();
+      expect(find.byType(AddCreditCardScreen), findsOneWidget);
+    }
+
+    await choose();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await choose(); // Back on Cash after changing one's mind.
+  });
+
+  testWidgets('spending on a used-up card from the form', (tester) async {
+    await DataManager.saveCreditCards([card(outstanding: 10000)]);
+    await pump(
+      tester,
+      AddTransactionScreen(
+        categories: await DataManager.getCategories(),
+        currency: '₹',
+        initialTitle: 'Dinner',
+      ),
+    );
+    await tester.enterText(field('Amount'), '250');
+    await tester.tap(find.text('Bank'));
+    await tester.pumpAndSettle();
+    expect(find.text('₹0 left'), findsOneWidget);
+    await tester.tap(find.text('Visa').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ElevatedButton, 'Add Transaction'));
+    await tester.pumpAndSettle();
+    expect(await balances(), (10250.0, -250.0));
+    expect((await DataManager.getAccounts()).single.balance, 5000);
   });
 }

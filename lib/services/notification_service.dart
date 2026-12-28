@@ -19,6 +19,8 @@ class NotificationService {
   static const int _investmentsId = 1000;
   static const int _loansBaseId = 3000;
   static const int _cardsBaseId = 4000;
+  static const int _smsSyncId = 5000;
+  static const int _reminderOnBaseId = 6000;
 
   static const _tzChannel = MethodChannel('com.spendwise.app/timezone');
 
@@ -78,6 +80,16 @@ class NotificationService {
       granted = granted && (r2 ?? false);
     }
     return granted;
+  }
+
+  /// Whether the phone lets the app show notifications at all.
+  static Future<bool> areAllowed() async {
+    if (!Platform.isAndroid) return true;
+    final android = _plugin
+        .resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin
+        >();
+    return await android?.areNotificationsEnabled() ?? true;
   }
 
   /// Returns true if the app can schedule exact alarms.
@@ -153,6 +165,28 @@ class NotificationService {
     'Credit Card Reminders',
     'Reminders before credit card payment due dates',
   );
+
+  /// Tells the user what the daily SMS sync added while the app was closed.
+  static Future<void> showSmsSynced(String body) => _plugin.show(
+    _smsSyncId,
+    'SMS synced',
+    body,
+    _details(
+      'spendwise_sms_sync',
+      'SMS sync',
+      'What the daily SMS sync added',
+    ),
+  );
+
+  /// Tells the user at once that a reminder was switched on, which also shows
+  /// that notifications get through.
+  static Future<void> showReminderOn(int which, String title, String body) =>
+      _plugin.show(_reminderOnBaseId + which, title, body, switch (which) {
+        0 => _txnDetails,
+        1 => _invDetails,
+        2 => _loanDetails,
+        _ => _cardDetails,
+      });
 
   // ── Cancel helpers ────────────────────────────────────────────────────────
 
@@ -245,9 +279,7 @@ class NotificationService {
     final active = loans.where((l) => l.status == 'active').toList();
     for (int i = 0; i < active.length && i < 50; i++) {
       final loan = active[i];
-      final dueDay = loan.nextDueDate.day;
-      int reminderDay = dueDay - daysBefore;
-      if (reminderDay < 1) reminderDay = 1;
+      final reminderDay = reminderDayFor(loan.nextDueDate, daysBefore);
       await _schedule(
         id: _loansBaseId + i,
         title: '🏦 EMI Due Soon: ${loan.name}',
@@ -273,9 +305,7 @@ class NotificationService {
     final active = cards.where((c) => c.isActive).toList();
     for (int i = 0; i < active.length && i < 50; i++) {
       final card = active[i];
-      final dueDay = card.dueDate.day;
-      int reminderDay = dueDay - daysBefore;
-      if (reminderDay < 1) reminderDay = 1;
+      final reminderDay = reminderDayFor(card.dueDate, daysBefore);
       await _schedule(
         id: _cardsBaseId + i,
         title: '💳 Card Payment Due Soon: ${card.name}',
@@ -287,6 +317,11 @@ class NotificationService {
       );
     }
   }
+
+  /// The day of the month [daysBefore] a payment is due; for one due on the
+  /// 2nd that is at the end of the month before.
+  static int reminderDayFor(DateTime due, int daysBefore) =>
+      DateTime(due.year, due.month, due.day - daysBefore).day;
 
   // ── Private schedule helper ───────────────────────────────────────────────
 
@@ -335,11 +370,11 @@ class NotificationService {
 
   static tz.TZDateTime _nextDayOfMonth(int day, int hour, int minute) {
     final now = tz.TZDateTime.now(tz.local);
-    var t = tz.TZDateTime(tz.local, now.year, now.month, day, hour, minute);
-    if (t.isBefore(now)) {
-      t = tz.TZDateTime(tz.local, now.year, now.month + 1, day, hour, minute);
+    // Skips months without that day: the 31st of June would be 1 July.
+    for (var month = now.month; ; month++) {
+      final t = tz.TZDateTime(tz.local, now.year, month, day, hour, minute);
+      if (t.day == day && !t.isBefore(now)) return t;
     }
-    return t;
   }
 
   static tz.TZDateTime _nextWeekday(int weekday, int hour, int minute) {

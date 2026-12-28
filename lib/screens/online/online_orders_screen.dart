@@ -10,19 +10,37 @@ import '../../theme/app_colors.dart';
 import '../../utils/money_format.dart';
 import '../../utils/online_orders.dart';
 import '../../utils/period.dart';
-import '../../widgets/app_bottom_sheet.dart';
+import '../../utils/transaction_filter.dart';
+import '../../widgets/app_logo.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/gradient_hero_card.dart';
+import '../../widgets/online_store.dart';
 import '../../widgets/period_navigator.dart';
+import '../../theme/app_customization.dart';
 import '../../widgets/section_header.dart';
 import '../../widgets/stat_tile.dart';
+import '../../widgets/transaction_filter_bar.dart';
 import '../transactions/transactions_screens.dart';
+import 'online_stores_screen.dart';
 
 /// What went to Zomato, Swiggy, Blinkit, Amazon and the like.
 class OnlineOrdersScreen extends StatefulWidget {
   final String currency;
 
-  const OnlineOrdersScreen({super.key, required this.currency});
+  /// Shown until the latest have loaded. Without them the page waits.
+  final List<Transaction> transactions;
+  final List<Category> categories;
+
+  const OnlineOrdersScreen({
+    super.key,
+    required this.currency,
+    this.transactions = const [],
+    this.categories = const [],
+    this.period,
+  });
+
+  /// What to show first. Null shows the present one.
+  final Period? period;
 
   @override
   State<OnlineOrdersScreen> createState() => _OnlineOrdersScreenState();
@@ -30,9 +48,13 @@ class OnlineOrdersScreen extends StatefulWidget {
 
 class _OnlineOrdersScreenState extends State<OnlineOrdersScreen>
     with PeriodPage {
-  List<Transaction> _transactions = [];
-  List<Category> _categories = [];
-  bool _isLoading = true;
+  @override
+  PeriodArea get periodArea => PeriodArea.dashboard;
+
+  TransactionFilter _filter = const TransactionFilter();
+  late List<Transaction> _transactions = widget.transactions;
+  late List<Category> _categories = widget.categories;
+  late bool _isLoading = widget.transactions.isEmpty;
 
   /// Only this store's transactions are listed, if set.
   OnlineStore? _store;
@@ -41,9 +63,14 @@ class _OnlineOrdersScreenState extends State<OnlineOrdersScreen>
   @override
   void initState() {
     super.initState();
+    if (widget.period case final shown?) period = shown;
     _loadData();
     _subscription = DataManager.watchTransactions()?.listen((list) {
-      if (mounted) setState(() => _transactions = list);
+      if (!mounted) return;
+      setState(() {
+        _transactions = list;
+        _isLoading = false;
+      });
     });
   }
 
@@ -60,22 +87,23 @@ class _OnlineOrdersScreenState extends State<OnlineOrdersScreen>
     ).wait;
     if (!mounted) return;
     setState(() {
-      _transactions = transactions;
-      _categories = categories;
+      // Firestore reads come back empty when they fail; keep what was shown.
+      if (transactions.isNotEmpty || _transactions.length == 1) {
+        _transactions = transactions;
+      }
+      if (categories.isNotEmpty) _categories = categories;
       _isLoading = false;
     });
   }
+
+  List<Transaction> get _filtered =>
+      _transactions.where(_filter.matches).toList();
 
   String _money(double amount) =>
       formatMoney(amount, widget.currency, decimals: 0);
 
   Future<void> _addOrder() async {
-    final store = await showModalBottomSheet<OnlineStore>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (_) => const _StorePickerSheet(),
-    );
+    final store = await pickOnlineStore(context);
     if (!mounted) return;
     if (store == null) {
       // A store may have been removed in the sheet.
@@ -114,7 +142,22 @@ class _OnlineOrdersScreenState extends State<OnlineOrdersScreen>
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Online Orders'),
+        title: const LogoTitle('Online Orders'),
+        actions: [
+          IconButton(
+            tooltip: 'Add, edit or delete stores',
+            icon: const Icon(Icons.storefront_outlined),
+            onPressed: () async {
+              await Navigator.push(
+                context,
+                MaterialPageRoute<void>(
+                  builder: (_) => const OnlineStoresScreen(),
+                ),
+              );
+              if (mounted) setState(() {});
+            },
+          ),
+        ],
         flexibleSpace: Container(
           decoration: BoxDecoration(gradient: HeaderColors.gradientOf(context)),
         ),
@@ -130,7 +173,29 @@ class _OnlineOrdersScreenState extends State<OnlineOrdersScreen>
           ? const Center(child: CircularProgressIndicator())
           : Column(
               children: [
-                PeriodNavigator(selected: period, onChanged: setPeriod),
+                PeriodNavigator(
+                  selected: period,
+                  onChanged: setPeriod,
+                  trailing: TransactionFilterButton(
+                    currency: widget.currency,
+                    filter: _filter,
+                    transactions: OnlineSpending.during(
+                      _transactions,
+                      period,
+                    ).transactions,
+                    // Everything here is an online order already.
+                    sources: const [
+                      MoneySource.accounts,
+                      MoneySource.cards,
+                      MoneySource.loans,
+                    ],
+                    onChanged: (f) => setState(() => _filter = f),
+                  ),
+                ),
+                ActiveFilterChips(
+                  filter: _filter,
+                  onChanged: (f) => setState(() => _filter = f),
+                ),
                 Expanded(child: _buildBody(context)),
               ],
             ),
@@ -138,7 +203,7 @@ class _OnlineOrdersScreenState extends State<OnlineOrdersScreen>
   }
 
   Widget _buildBody(BuildContext context) {
-    final data = OnlineSpending.during(_transactions, period);
+    final data = OnlineSpending.during(_filtered, period);
     final store = data.stores.any((s) => s.store == _store) ? _store : null;
     final listed =
         store == null
@@ -155,7 +220,16 @@ class _OnlineOrdersScreenState extends State<OnlineOrdersScreen>
               _buildHero(data),
               const SizedBox(height: 16),
               _buildQuickTotals(),
-              if (data.transactions.isEmpty)
+              if (data.transactions.isEmpty && _filter.isActive)
+                EmptyState(
+                  icon: Icons.filter_list_off,
+                  title: 'Nothing matches this filter',
+                  subtitle: 'Try another date or clear the filter',
+                  actionLabel: 'Clear filter',
+                  onAction: () =>
+                      setState(() => _filter = const TransactionFilter()),
+                )
+              else if (data.transactions.isEmpty)
                 EmptyState(
                   icon: Icons.shopping_bag_outlined,
                   title: 'No online orders ${period.inWords}',
@@ -258,7 +332,9 @@ class _OnlineOrdersScreenState extends State<OnlineOrdersScreen>
   }
 
   String? _comparison(double spent) {
-    final before = OnlineSpending.before(_transactions, period).spent;
+    // Several chosen periods have no single one before them.
+    if (period.isSeveral) return null;
+    final before = OnlineSpending.before(_filtered, period).spent;
     if (before == 0) return null;
     final difference = spent - before;
     final when = !period.isCurrent
@@ -317,7 +393,7 @@ class _OnlineOrdersScreenState extends State<OnlineOrdersScreen>
           value: FittedBox(
             fit: BoxFit.scaleDown,
             child: Text(
-              _money(OnlineSpending.during(_transactions, current).spent),
+              _money(OnlineSpending.during(_filtered, current).spent),
             ),
           ),
           onTap: () => setPeriod(current),
@@ -457,7 +533,7 @@ class _OnlineOrdersScreenState extends State<OnlineOrdersScreen>
               padding: const EdgeInsets.all(12),
               child: Row(
                 children: [
-                  _storeIcon(cs, s.store),
+                  StoreLogo(s.store),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(
@@ -513,16 +589,6 @@ class _OnlineOrdersScreenState extends State<OnlineOrdersScreen>
     );
   }
 
-  Widget _storeIcon(ColorScheme cs, OnlineStore store) => Container(
-    width: 40,
-    height: 40,
-    decoration: BoxDecoration(
-      color: cs.primary.withValues(alpha: 0.12),
-      borderRadius: BorderRadius.circular(12),
-    ),
-    child: Icon(store.kind.icon, size: 20, color: cs.primary),
-  );
-
   Widget _buildTransaction(
     BuildContext context,
     Transaction t, {
@@ -550,7 +616,7 @@ class _OnlineOrdersScreenState extends State<OnlineOrdersScreen>
           ),
         ListTile(
           contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-          leading: store == null ? null : _storeIcon(cs, store),
+          leading: store == null ? null : StoreLogo(store),
           title: Text(t.title, maxLines: 1, overflow: TextOverflow.ellipsis),
           subtitle: Text(
             [
@@ -573,92 +639,6 @@ class _OnlineOrdersScreenState extends State<OnlineOrdersScreen>
           onTap: () => _edit(t),
         ),
       ],
-    );
-  }
-}
-
-/// Picks the store for a new order; pops with it.
-class _StorePickerSheet extends StatefulWidget {
-  const _StorePickerSheet();
-
-  @override
-  State<_StorePickerSheet> createState() => _StorePickerSheetState();
-}
-
-class _StorePickerSheetState extends State<_StorePickerSheet> {
-  final _nameCtrl = TextEditingController();
-
-  @override
-  void dispose() {
-    _nameCtrl.dispose();
-    super.dispose();
-  }
-
-  Future<void> _addStore() async {
-    final name = _nameCtrl.text.trim();
-    if (name.length < 2) return;
-    final store = await OnlineStores.add(name);
-    if (mounted) Navigator.pop(context, store);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final stores = OnlineStores.all.toList();
-    return Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-      child: AppBottomSheetShell(
-        title: 'Where did you order?',
-        maxHeightFraction: 0.75,
-        footer: TextField(
-          controller: _nameCtrl,
-          textCapitalization: TextCapitalization.words,
-          textInputAction: TextInputAction.done,
-          onSubmitted: (_) => _addStore(),
-          decoration: InputDecoration(
-            labelText: 'Another store',
-            helperText: 'Its past payments will be found too',
-            suffixIcon: IconButton(
-              tooltip: 'Add store',
-              icon: const Icon(Icons.arrow_forward),
-              onPressed: _addStore,
-            ),
-          ),
-        ),
-        child: SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              for (final kind in StoreKind.values)
-                if (stores.any((s) => s.kind == kind)) ...[
-                  Padding(
-                    padding: const EdgeInsets.only(top: 4, bottom: 4),
-                    child: Text(
-                      kind.label,
-                      style: const TextStyle(fontWeight: FontWeight.w600),
-                    ),
-                  ),
-                  Wrap(
-                    spacing: 8,
-                    children: [
-                      for (final s in stores.where((s) => s.kind == kind))
-                        InputChip(
-                          label: Text(s.name),
-                          onPressed: () => Navigator.pop(context, s),
-                          deleteButtonTooltipMessage: 'Stop tracking',
-                          onDeleted: kind != StoreKind.other
-                              ? null
-                              : () async {
-                                  await OnlineStores.remove(s);
-                                  if (mounted) setState(() {});
-                                },
-                        ),
-                    ],
-                  ),
-                ],
-            ],
-          ),
-        ),
-      ),
     );
   }
 }

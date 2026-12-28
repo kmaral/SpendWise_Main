@@ -15,15 +15,21 @@ import 'reports/reports_screen.dart';
 import 'transactions/transactions_screens.dart';
 import 'upi/upi_reports_screen.dart';
 import 'dashboard/net_worth_screen.dart';
+import 'budget/budget_screen.dart';
 import 'online/online_orders_screen.dart';
+import 'online/online_stores_screen.dart';
 import 'investments/investments_screen.dart';
 import 'reports/payment_method_report_screen.dart';
 import 'settings/notification_settings_screen.dart';
 import 'settings/settings_screen.dart';
 import 'sms/message_import_screen.dart';
 import '../services/auth_service.dart';
+import '../services/reminders.dart';
+import '../services/sms_auto_sync.dart';
+import '../utils/period.dart';
 import '../utils/permission_utils.dart';
 import '../widgets/app_bottom_sheet.dart';
+import '../widgets/app_logo.dart';
 import '../widgets/floating_nav_bar.dart';
 import '../widgets/section_header.dart';
 import '../theme/app_colors.dart';
@@ -72,6 +78,9 @@ class MainScreen extends StatefulWidget {
 class _MainScreenState extends State<MainScreen> {
   // AppStartPage lists the tabs in the same order as the bottom bar.
   int _selectedIndex = AppCustomization.current.value.startPage.index;
+
+  /// The period whose categories Reports was opened for from the dashboard.
+  Period? _categoriesOf;
   bool _isFirstLoad = true;
   List<Transaction> _transactions = [];
   List<Category> _categories = [];
@@ -92,16 +101,33 @@ class _MainScreenState extends State<MainScreen> {
   StreamSubscription<List<Investment>>? _investmentsSubscription;
   StreamSubscription<List<ConnectivityResult>>? _connectivitySubscription;
 
+  late final VoidCallback _stopSmsSync;
+
   @override
   void initState() {
     super.initState();
     _loadData();
     _setupRealtimeListeners();
     _checkConnectivity();
+    _stopSmsSync = SmsAutoSync.attach(_onSmsSynced);
+  }
+
+  void _onSmsSynced(SmsSyncResult result) {
+    if (!mounted || result.isEmpty) return;
+    _loadData();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(result.text),
+        action: result.toCheck == 0
+            ? null
+            : SnackBarAction(label: 'Check', onPressed: _openMessageImport),
+      ),
+    );
   }
 
   @override
   void dispose() {
+    _stopSmsSync();
     _transactionsSubscription?.cancel();
     _categoriesSubscription?.cancel();
     _loansSubscription?.cancel();
@@ -144,6 +170,7 @@ class _MainScreenState extends State<MainScreen> {
           setState(() {
             _loans = loans;
           });
+          _refreshReminders();
         }
       });
     }
@@ -155,6 +182,7 @@ class _MainScreenState extends State<MainScreen> {
           setState(() {
             _creditCards = cards;
           });
+          _refreshReminders();
         }
       });
     }
@@ -205,6 +233,26 @@ class _MainScreenState extends State<MainScreen> {
     }
   }
 
+  /// What the due reminders were last planned for.
+  String? _remindersFor;
+
+  void _refreshReminders() {
+    if (_isFirstLoad) return;
+    final now = [
+      for (final l in _loans)
+        '${l.name}|${l.status}|${l.emiAmount}|${l.nextDueDate}',
+      for (final c in _creditCards)
+        '${c.name}|${c.isActive}|${c.outstandingAmount}|${c.dueDate}',
+    ].join('\n');
+    if (now == _remindersFor) return;
+    _remindersFor = now;
+    refreshReminders(
+      loans: _loans,
+      cards: _creditCards,
+      currency: widget.currency,
+    ).catchError((Object e) => debugPrint('Reminders not refreshed: $e'));
+  }
+
   Future<void> _loadData() async {
     final results = await Future.wait([
       DataManager.getTransactions(),
@@ -226,6 +274,7 @@ class _MainScreenState extends State<MainScreen> {
         _investments = results[6] as List<Investment>;
         _isFirstLoad = false;
       });
+      _refreshReminders();
     }
   }
 
@@ -244,6 +293,11 @@ class _MainScreenState extends State<MainScreen> {
               investments: _investments,
               currency: widget.currency,
               onChanged: _loadData,
+              onOpenAccounts: () => setState(() => _selectedIndex = 2),
+              onOpenCategories: (period) => setState(() {
+                _categoriesOf = period;
+                _selectedIndex = 3;
+              }),
             ),
       TransactionsListScreen(
         transactions: _transactions,
@@ -261,25 +315,22 @@ class _MainScreenState extends State<MainScreen> {
         transactions: _transactions,
         categories: _categories,
         currency: widget.currency,
+        byCategory: _categoriesOf != null,
+        period: _categoriesOf,
         onChanged: _loadData,
       ),
     ];
 
     return Scaffold(
       appBar: AppBar(
-        title: Row(
-          children: [
-            const Text(
-              'SpendWise',
-              style: TextStyle(
-                fontWeight: FontWeight.w900,
-                letterSpacing: -0.3,
-                color: Colors.white,
-                fontSize: 21,
-              ),
-            ),
-            const SizedBox(width: 8),
-          ],
+        title: const LogoTitle(
+          'SpendWise',
+          style: TextStyle(
+            fontWeight: FontWeight.w900,
+            letterSpacing: -0.3,
+            color: Colors.white,
+            fontSize: 21,
+          ),
         ),
         flexibleSpace: Container(
           decoration: BoxDecoration(
@@ -299,7 +350,10 @@ class _MainScreenState extends State<MainScreen> {
         // "More" is the last item and opens a sheet rather than a tab, so the
         // current tab stays selected behind it.
         onDestinationSelected: (i) => i < screens.length
-            ? setState(() => _selectedIndex = i)
+            ? setState(() {
+                _selectedIndex = i;
+                _categoriesOf = null;
+              })
             : _openMoreSheet(context),
         destinations: const [
           FloatingNavDestination(
@@ -329,8 +383,9 @@ class _MainScreenState extends State<MainScreen> {
           ),
         ],
       ),
-      floatingActionButton: _selectedIndex == 1
+      floatingActionButton: _selectedIndex <= 1
           ? FloatingActionButton.extended(
+              tooltip: 'Add transaction',
               onPressed: () async {
                 await Navigator.push(
                   context,
@@ -370,6 +425,8 @@ class _MainScreenState extends State<MainScreen> {
   }
 
   Future<void> _openMessageImport() async {
+    // The snackbar can outlive this page.
+    if (!mounted) return;
     // Group admins can switch SMS import off for members.
     if (AuthService.currentGroupId != null &&
         !await checkPermissionWithFeedback(context, 'importSMS')) {
@@ -421,6 +478,7 @@ class _MainScreenState extends State<MainScreen> {
                           loans: _loans,
                           creditCards: _creditCards,
                           currency: widget.currency,
+                          onChanged: _loadData,
                         ),
                       ),
                     );
@@ -436,6 +494,7 @@ class _MainScreenState extends State<MainScreen> {
                       MaterialPageRoute(
                         builder: (context) => InvestmentsScreen(
                           currency: widget.currency,
+                          investments: _investments,
                           onChanged: _loadData,
                         ),
                       ),
@@ -486,7 +545,25 @@ class _MainScreenState extends State<MainScreen> {
                       context,
                       MaterialPageRoute<void>(
                         builder: (_) =>
-                            OnlineOrdersScreen(currency: widget.currency),
+                            OnlineOrdersScreen(
+                              currency: widget.currency,
+                              transactions: _transactions,
+                              categories: _categories,
+                            ),
+                      ),
+                    );
+                    _loadData();
+                  },
+                ),
+                _MoreMenuItem(
+                  icon: Icons.donut_large_outlined,
+                  label: 'Budget',
+                  onTap: () async {
+                    Navigator.pop(context);
+                    await Navigator.push(
+                      context,
+                      MaterialPageRoute<void>(
+                        builder: (_) => BudgetScreen(currency: widget.currency),
                       ),
                     );
                     _loadData();
@@ -502,8 +579,8 @@ class _MainScreenState extends State<MainScreen> {
             _MoreMenuGrid(
               tiles: [
                 _MoreMenuItem(
-                  icon: Icons.mark_email_unread_outlined,
-                  label: 'Import SMS\n& Email',
+                  icon: Icons.sms_outlined,
+                  label: 'Import\nfrom SMS',
                   onTap: () {
                     Navigator.pop(context);
                     _openMessageImport();
@@ -520,6 +597,7 @@ class _MainScreenState extends State<MainScreen> {
                         builder: (context) => PaymentMethodsScreen(
                           accounts: _accounts,
                           creditCards: _creditCards,
+                          currency: widget.currency,
                           onChanged: _loadData,
                         ),
                       ),
@@ -542,6 +620,20 @@ class _MainScreenState extends State<MainScreen> {
                   },
                 ),
                 _MoreMenuItem(
+                  icon: Icons.storefront_outlined,
+                  label: 'Online\nStores',
+                  onTap: () async {
+                    Navigator.pop(context);
+                    await Navigator.push(
+                      context,
+                      MaterialPageRoute<void>(
+                        builder: (_) => const OnlineStoresScreen(),
+                      ),
+                    );
+                    _loadData();
+                  },
+                ),
+                _MoreMenuItem(
                   icon: Icons.qr_code,
                   label: 'UPI Reports',
                   onTap: () async {
@@ -551,7 +643,10 @@ class _MainScreenState extends State<MainScreen> {
                       MaterialPageRoute(
                         builder: (context) => UpiReportsScreen(
                           transactions: _transactions,
+                          paymentMethods: _paymentMethods,
+                          categories: _categories,
                           currency: widget.currency,
+                          onChanged: _loadData,
                         ),
                       ),
                     );
@@ -565,8 +660,10 @@ class _MainScreenState extends State<MainScreen> {
                     await Navigator.push(
                       context,
                       MaterialPageRoute(
-                        builder: (context) =>
-                            PaymentMethodReportScreen(currency: widget.currency),
+                        builder: (context) => PaymentMethodReportScreen(
+                          currency: widget.currency,
+                          onChanged: _loadData,
+                        ),
                       ),
                     );
                   },

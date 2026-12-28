@@ -1,20 +1,14 @@
-import 'dart:convert';
-
 import 'package:flutter_test/flutter_test.dart';
-import 'package:spendwise/services/gmail_reader_service.dart';
+
 import 'package:spendwise/services/transaction_message_parser.dart';
 
-ParsedMessage? parse(
-  String body, {
-  String sender = 'VM-HDFCBK-S',
-  MessageSource source = MessageSource.sms,
-}) => TransactionMessageParser.parse(
-  id: 'x',
-  source: source,
-  sender: sender,
-  body: body,
-  date: DateTime(2026, 1, 1),
-);
+ParsedMessage? parse(String body, {String sender = 'VM-HDFCBK-S'}) =>
+    TransactionMessageParser.parse(
+      id: 'x',
+      sender: sender,
+      body: body,
+      date: DateTime(2026, 1, 1),
+    );
 
 void main() {
   // body: (type, amount, merchant, last4)
@@ -70,36 +64,5 @@ void main() {
     const body = 'Rs 500 paid to me yesterday, thanks';
     expect(parse(body, sender: 'AD-OFFERS-P'), isNull);
     expect(parse(body, sender: '+919812345678'), isNull);
-  });
-
-  test('reads an HTML-only bank email', () {
-    const html =
-        '<html><head><style>.a{color:red}</style></head><body><p>Dear Customer,</p>'
-        '<p>Rs.500.00 has been debited from account <b>1234</b> to VPA zomato@paytm\n'
-        ' ZOMATO on 01-01-26.</p><p>Your UPI transaction reference number is 123456789012.</p>'
-        '<p>Never share your OTP. You may be eligible for other products.</p></body></html>';
-    final p = GmailReaderService.parseMessage({
-      'id': 'abc',
-      'internalDate': '1767225600000',
-      'payload': {
-        'headers': [
-          {'name': 'From', 'value': 'HDFC Bank <alerts@hdfcbank.net>'},
-        ],
-        'mimeType': 'multipart/alternative',
-        'parts': [
-          {
-            'mimeType': 'text/html',
-            'body': {
-              'data': base64Url.encode(utf8.encode(html)).replaceAll('=', ''),
-            },
-          },
-        ],
-      },
-    });
-    expect(p, isNotNull);
-    expect(p!.id, 'gmail_abc');
-    expect((p.type, p.amount, p.last4), ('expense', 500.0, '1234'));
-    expect(p.merchant, 'ZOMATO');
-    expect(p.reference, '123456789012');
   });
 }

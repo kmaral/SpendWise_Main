@@ -3,10 +3,13 @@ import 'package:flutter/material.dart';
 import '../../theme/app_customization.dart';
 import '../../utils/period.dart';
 
-/// Accent colour, text size, start page and usual spending view. Every choice applies straight
-/// away and is remembered on this device only.
+/// Accent colour, text size, start page and the view each page opens in. Every
+/// choice applies straight away and is remembered on this device only.
 class CustomizationSettings extends StatelessWidget {
-  const CustomizationSettings({super.key});
+  /// Whether to show how the app looks, and how its pages open.
+  final bool look, pages;
+
+  const CustomizationSettings({super.key, this.look = true, this.pages = true});
 
   @override
   Widget build(BuildContext context) {
@@ -15,84 +18,95 @@ class CustomizationSettings extends StatelessWidget {
       builder: (context, current, _) => Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const _Label('Accent colour'),
-          Row(
-            children: [
-              for (final accent in AppAccent.values)
-                Expanded(
-                  child: _AccentSwatch(
-                    accent: accent,
-                    selected: accent == current.accent,
-                    onTap: () =>
-                        AppCustomization.save(current.copyWith(accent: accent)),
-                  ),
-                ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          const _Label('Text size'),
-          SizedBox(
-            width: double.infinity,
-            child: SegmentedButton<AppTextSize>(
-              showSelectedIcon: false,
-              segments: [
-                for (final size in AppTextSize.values)
-                  ButtonSegment(
-                    value: size,
-                    label: FittedBox(child: Text(size.label)),
+          if (look) ...[
+            const _Label('Accent colour'),
+            Row(
+              children: [
+                for (final accent in AppAccent.values)
+                  Expanded(
+                    child: _AccentSwatch(
+                      accent: accent,
+                      selected: accent == current.accent,
+                      onTap: () => AppCustomization.save(
+                        current.copyWith(accent: accent),
+                      ),
+                    ),
                   ),
               ],
-              selected: {current.textSize},
-              onSelectionChanged: (v) =>
-                  AppCustomization.save(current.copyWith(textSize: v.first)),
             ),
-          ),
-          const SizedBox(height: 16),
-          const _Label('Open the app on'),
-          Wrap(
-            spacing: 8,
-            runSpacing: 4,
-            children: [
-              for (final page in AppStartPage.values)
-                ChoiceChip(
-                  label: Text(page.label),
-                  selected: page == current.startPage,
-                  onSelected: (_) =>
-                      AppCustomization.save(current.copyWith(startPage: page)),
-                ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          const _Label('Show spending'),
-          SizedBox(
-            width: double.infinity,
-            child: SegmentedButton<PeriodUnit>(
-              showSelectedIcon: false,
-              segments: [
-                for (final unit in PeriodUnit.values)
-                  ButtonSegment(
-                    value: unit,
-                    label: FittedBox(child: Text(unit.label)),
-                  ),
-              ],
-              selected: {current.period},
-              onSelectionChanged: (v) =>
-                  AppCustomization.save(current.copyWith(period: v.first)),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.only(top: 6),
-            child: Text(
-              'Used by the dashboard, transactions and reports. You can still '
-              'switch on each page.',
-              style: TextStyle(
-                fontSize: 12,
-                color: Theme.of(
-                  context,
-                ).colorScheme.onSurface.withValues(alpha: 0.6),
+            const SizedBox(height: 16),
+            const _Label('Text size'),
+            SizedBox(
+              width: double.infinity,
+              child: SegmentedButton<AppTextSize>(
+                showSelectedIcon: false,
+                segments: [
+                  for (final size in AppTextSize.values)
+                    ButtonSegment(
+                      value: size,
+                      label: FittedBox(child: Text(size.label)),
+                    ),
+                ],
+                selected: {current.textSize},
+                onSelectionChanged: (v) =>
+                    AppCustomization.save(current.copyWith(textSize: v.first)),
               ),
             ),
-          ),
+          ],
+          if (look && pages) const SizedBox(height: 16),
+          if (pages) ...[
+            const _Label('Open the app on'),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                for (final page in AppStartPage.values)
+                  ChoiceChip(
+                    label: Text(page.label),
+                    selected: page == current.startPage,
+                    onSelected: (_) => AppCustomization.save(
+                      current.copyWith(startPage: page),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            for (final area in PeriodArea.values) ...[
+              _Label('${area.label} view'),
+              SizedBox(
+                width: double.infinity,
+                child: SegmentedButton<PeriodUnit>(
+                  showSelectedIcon: false,
+                  segments: [
+                    for (final unit in PeriodUnit.values)
+                      ButtonSegment(
+                        value: unit,
+                        label: FittedBox(child: Text(unit.label)),
+                      ),
+                  ],
+                  selected: {current.viewOf(area)},
+                  onSelectionChanged: (v) => AppCustomization.save(
+                    current.copyWith(views: {...current.views, area: v.first}),
+                  ),
+                ),
+              ),
+              if (area != PeriodArea.values.last) const SizedBox(height: 16),
+            ],
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                'What each page opens on; you can still switch there. The '
+                'dashboard view is also used for UPI, payment methods, online '
+                'orders and categories.',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: Theme.of(
+                    context,
+                  ).colorScheme.onSurface.withValues(alpha: 0.6),
+                ),
+              ),
+            ),
+          ],
         ],
       ),
     );

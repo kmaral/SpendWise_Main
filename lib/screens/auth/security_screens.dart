@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../theme/app_colors.dart';
+import '../../widgets/app_logo.dart';
 
 enum SecurityAuthType {
   pin,
@@ -398,31 +399,43 @@ class _SetPinScreenState extends State<SetPinScreen> {
                   onPressed: () => Navigator.pop(context),
                 ),
               ),
-              const Spacer(),
-              const _SecurityLogo(),
-              const SizedBox(height: 18),
-              Text(
-                _confirming ? 'Confirm your PIN' : 'Set a new PIN',
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 22,
-                  fontWeight: FontWeight.bold,
+              // Shrinks to fit small phones and large text.
+              Expanded(
+                child: Center(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Column(
+                      children: [
+                        const _SecurityLogo(),
+                        const SizedBox(height: 18),
+                        Text(
+                          _confirming ? 'Confirm your PIN' : 'Set a new PIN',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 22,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          _confirming
+                              ? 'Re-enter the PIN to confirm'
+                              : 'Choose 4 digits',
+                          style: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.78),
+                            fontSize: 14,
+                          ),
+                        ),
+                        const SizedBox(height: 38),
+                        _PinDots(length: _activePin.length),
+                        _MessageText(message: _message),
+                        const SizedBox(height: 34),
+                        _PinPad(onDigit: _enterDigit, onDelete: _deleteDigit),
+                      ],
+                    ),
+                  ),
                 ),
               ),
-              const SizedBox(height: 8),
-              Text(
-                _confirming ? 'Re-enter the PIN to confirm' : 'Choose 4 digits',
-                style: TextStyle(
-                  color: Colors.white.withValues(alpha: 0.78),
-                  fontSize: 14,
-                ),
-              ),
-              const SizedBox(height: 38),
-              _PinDots(length: _activePin.length),
-              _MessageText(message: _message),
-              const SizedBox(height: 34),
-              _PinPad(onDigit: _enterDigit, onDelete: _deleteDigit),
-              const Spacer(),
             ],
           ),
         ),
@@ -545,7 +558,7 @@ class _SecuritySettingsScreenState extends State<SecuritySettingsScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('App Security'),
+        title: const LogoTitle('App Security'),
         flexibleSpace: Container(
           decoration: BoxDecoration(gradient: HeaderColors.gradientOf(context)),
         ),

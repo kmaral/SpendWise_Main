@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:firebase_core/firebase_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/models.dart';
@@ -14,6 +15,30 @@ class DataManager {
     _useFirebase = enabled;
   }
 
+  /// Uses local storage if Firebase couldn't start at all. Otherwise it was
+  /// one failed request: switching would show an empty app and keep whatever
+  /// is added next where it isn't found again.
+  static void _fallBack(Object error) {
+    if (Firebase.apps.isNotEmpty) throw error;
+    _useFirebase = false;
+  }
+
+  /// An empty answer can also mean the phone is offline. Saving the defaults
+  /// then would overwrite the user's own once it's back.
+  static Future<List<T>> _orDefaults<T>(
+    List<T> found,
+    Future<List<T>> Function() read,
+    List<T> defaults,
+    Future<void> Function(List<T>) save,
+  ) async {
+    if (found.isNotEmpty) return found;
+    if (!await FirebaseService.isReachable()) return defaults;
+    final again = await read();
+    if (again.isNotEmpty) return again;
+    await save(defaults);
+    return defaults;
+  }
+
   // Transactions
   static Future<List<Transaction>> getTransactions() async {
     if (_useFirebase) {
@@ -22,7 +47,7 @@ class DataManager {
         return result.cast<Transaction>();
       } catch (e) {
         print('Firebase error, falling back to local storage: $e');
-        _useFirebase = false;
+        _fallBack(e);
       }
     }
 
@@ -41,7 +66,7 @@ class DataManager {
         return;
       } catch (e) {
         print('Firebase error, falling back to local storage: $e');
-        _useFirebase = false;
+        _fallBack(e);
       }
     }
 
@@ -59,7 +84,7 @@ class DataManager {
         return;
       } catch (e) {
         print('Firebase error, falling back to local storage: $e');
-        _useFirebase = false;
+        _fallBack(e);
       }
     }
 
@@ -108,7 +133,7 @@ class DataManager {
         return;
       } catch (e) {
         print('Firebase error deleting transaction: $e');
-        _useFirebase = false;
+        _fallBack(e);
       }
     }
 
@@ -135,16 +160,15 @@ class DataManager {
   static Future<List<Category>> getCategories() async {
     if (_useFirebase) {
       try {
-        final categories = await FirebaseService.getCategories();
-        if (categories.isEmpty) {
-          final defaults = _defaultCategories();
-          await FirebaseService.saveCategories(defaults);
-          return defaults;
-        }
-        return categories;
+        return await _orDefaults(
+          await FirebaseService.getCategories(),
+          FirebaseService.getCategories,
+          _defaultCategories(),
+          FirebaseService.saveCategories,
+        );
       } catch (e) {
         print('Firebase error, falling back to local storage: $e');
-        _useFirebase = false;
+        _fallBack(e);
       }
     }
 
@@ -166,6 +190,25 @@ class DataManager {
     await saveCategories([...await getCategories(), category]);
   }
 
+  /// Saves [category] over the one with the same id. If it was renamed, its
+  /// transactions go along; they refer to it by name.
+  static Future<void> updateCategory(Category old, Category category) async {
+    if (_useFirebase) {
+      await FirebaseService.saveCategory(category);
+    } else {
+      await saveCategories([
+        for (final c in await getCategories()) c.id == category.id ? category : c,
+      ]);
+    }
+    if (old.name == category.name) return;
+    final affected = [
+      for (final t in await getTransactions())
+        if (t.category == old.name && t.type == old.type)
+          t.copyWith(category: category.name),
+    ];
+    if (affected.isNotEmpty) await updateTransactions(affected);
+  }
+
   static Future<void> deleteCategory(String id) async {
     if (_useFirebase) {
       try {
@@ -173,7 +216,7 @@ class DataManager {
         return;
       } catch (e) {
         print('Firebase error deleting category: $e');
-        _useFirebase = false;
+        _fallBack(e);
       }
     }
 
@@ -189,7 +232,7 @@ class DataManager {
         return;
       } catch (e) {
         print('Firebase error, falling back to local storage: $e');
-        _useFirebase = false;
+        _fallBack(e);
       }
     }
 
@@ -219,7 +262,7 @@ class DataManager {
         return await FirebaseService.getLoans();
       } catch (e) {
         print('Firebase error, falling back to local storage: $e');
-        _useFirebase = false;
+        _fallBack(e);
       }
     }
 
@@ -236,7 +279,7 @@ class DataManager {
         return;
       } catch (e) {
         print('Firebase error, falling back to local storage: $e');
-        _useFirebase = false;
+        _fallBack(e);
       }
     }
 
@@ -254,7 +297,7 @@ class DataManager {
         return;
       } catch (e) {
         print('Firebase error, falling back to local storage: $e');
-        _useFirebase = false;
+        _fallBack(e);
       }
     }
 
@@ -276,7 +319,7 @@ class DataManager {
         return;
       } catch (e) {
         print('Firebase error, falling back to local storage: $e');
-        _useFirebase = false;
+        _fallBack(e);
       }
     }
 
@@ -305,7 +348,7 @@ class DataManager {
         return await FirebaseService.getCreditCards();
       } catch (e) {
         print('Firebase error, falling back to local storage: $e');
-        _useFirebase = false;
+        _fallBack(e);
       }
     }
 
@@ -324,7 +367,7 @@ class DataManager {
         return;
       } catch (e) {
         print('Firebase error, falling back to local storage: $e');
-        _useFirebase = false;
+        _fallBack(e);
       }
     }
 
@@ -342,7 +385,7 @@ class DataManager {
         return;
       } catch (e) {
         print('Firebase error, falling back to local storage: $e');
-        _useFirebase = false;
+        _fallBack(e);
       }
     }
 
@@ -364,7 +407,7 @@ class DataManager {
         return;
       } catch (e) {
         print('Firebase error, falling back to local storage: $e');
-        _useFirebase = false;
+        _fallBack(e);
       }
     }
 
@@ -399,7 +442,7 @@ class DataManager {
         return accounts;
       } catch (e) {
         print('Firebase error, falling back to local storage: $e');
-        _useFirebase = false;
+        _fallBack(e);
       }
     }
 
@@ -420,7 +463,7 @@ class DataManager {
         return;
       } catch (e) {
         print('Firebase error, falling back to local storage: $e');
-        _useFirebase = false;
+        _fallBack(e);
       }
     }
 
@@ -438,7 +481,7 @@ class DataManager {
         return;
       } catch (e) {
         print('Firebase error, falling back to local storage: $e');
-        _useFirebase = false;
+        _fallBack(e);
       }
     }
 
@@ -460,7 +503,7 @@ class DataManager {
         return;
       } catch (e) {
         print('Firebase error, falling back to local storage: $e');
-        _useFirebase = false;
+        _fallBack(e);
       }
     }
 
@@ -486,16 +529,15 @@ class DataManager {
   static Future<List<PaymentMethod>> getPaymentMethods() async {
     if (_useFirebase) {
       try {
-        final methods = await FirebaseService.getPaymentMethods();
-        if (methods.isEmpty) {
-          final defaults = _defaultPaymentMethods();
-          await FirebaseService.savePaymentMethods(defaults);
-          return defaults;
-        }
-        return methods;
+        return await _orDefaults(
+          await FirebaseService.getPaymentMethods(),
+          FirebaseService.getPaymentMethods,
+          _defaultPaymentMethods(),
+          FirebaseService.savePaymentMethods,
+        );
       } catch (e) {
         print('Firebase error, falling back to local storage: $e');
-        _useFirebase = false;
+        _fallBack(e);
       }
     }
 
@@ -518,7 +560,7 @@ class DataManager {
         return;
       } catch (e) {
         print('Firebase error, falling back to local storage: $e');
-        _useFirebase = false;
+        _fallBack(e);
       }
     }
 
@@ -527,6 +569,15 @@ class DataManager {
       'paymentMethods',
       json.encode(methods.map((e) => e.toJson()).toList()),
     );
+  }
+
+  static Future<void> deletePaymentMethod(String id) async {
+    // Saving the list without it would leave it in Firestore.
+    if (_useFirebase) return FirebaseService.deletePaymentMethod(id);
+    await savePaymentMethods([
+      for (final m in await getPaymentMethods())
+        if (m.id != id) m,
+    ]);
   }
 
   static Stream<List<PaymentMethod>>? watchPaymentMethods() {
@@ -733,7 +784,7 @@ class DataManager {
         return await FirebaseService.getInvestments();
       } catch (e) {
         print('Firebase error, falling back to local storage: $e');
-        _useFirebase = false;
+        _fallBack(e);
       }
     }
     final prefs = await SharedPreferences.getInstance();
@@ -751,7 +802,7 @@ class DataManager {
         return;
       } catch (e) {
         print('Firebase error, falling back to local storage: $e');
-        _useFirebase = false;
+        _fallBack(e);
       }
     }
     final investments = await getInvestments();
@@ -775,7 +826,7 @@ class DataManager {
         return;
       } catch (e) {
         print('Firebase error, falling back to local storage: $e');
-        _useFirebase = false;
+        _fallBack(e);
       }
     }
     final investments = await getInvestments();

@@ -1,7 +1,11 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/models.dart';
+import '../data/brands.dart';
+import 'logos.dart';
 import 'period.dart';
 
 enum StoreKind {
@@ -9,6 +13,7 @@ enum StoreKind {
   grocery('Groceries', Icons.local_grocery_store_outlined, 'grocer'),
   shopping('Shopping', Icons.shopping_bag_outlined, 'shopping'),
   health('Medicines', Icons.local_pharmacy_outlined, 'health'),
+  services('Services', Icons.home_repair_service_outlined, 'service'),
   other('Your stores', Icons.storefront_outlined, 'shopping');
 
   const StoreKind(this.label, this.icon, this.categoryHint);
@@ -22,18 +27,77 @@ enum StoreKind {
 class OnlineStore {
   final String name;
   final StoreKind kind;
-  final RegExp _pattern;
+
+  /// Other names it goes by on payments.
+  final List<String> aliases;
+
+  /// The logo the user chose; see [logo].
+  final String? chosenLogo;
+
+  /// For one that is known from the start: its own name, however the user
+  /// calls it.
+  final String? original;
+  final List<RegExp> _patterns;
 
   OnlineStore(this.name, this.kind, String pattern)
-    : _pattern = RegExp(pattern, caseSensitive: false);
+    : original = name,
+      aliases = const [],
+      chosenLogo = null,
+      _patterns = [RegExp(pattern, caseSensitive: false)];
 
-  /// Matches the name as a whole word, so "Ola" isn't found in "Chocolate".
-  OnlineStore.custom(String name)
-    : this(
-        name,
-        StoreKind.other,
-        '(?<![a-z0-9])${RegExp.escape(name)}(?![a-z0-9])',
-      );
+  /// One the user made or, with [changing], changed.
+  OnlineStore.custom(
+    this.name, {
+    this.kind = StoreKind.other,
+    this.aliases = const [],
+    this.chosenLogo,
+    OnlineStore? changing,
+  }) : original = changing?.original,
+       _patterns = [
+         if (changing?.original != null) changing!._patterns.first,
+         for (final n in [name, ...aliases]) _wholeWord(n),
+       ];
+
+  /// Not as part of a word, so "Ola" isn't found in "Chocolate".
+  static RegExp _wholeWord(String name) => RegExp(
+    '(?<![a-z0-9])${RegExp.escape(name)}(?![a-z0-9])',
+    caseSensitive: false,
+  );
+
+  bool isIn(String text) => _patterns.any((p) => p.hasMatch(text));
+
+  String? get logo {
+    if (chosenLogo != null) return chosenLogo;
+    if (storeLogos[original] case final own?) return 'brands/$own';
+    return Logos.named(name);
+  }
+
+  // Names are unique, and a changed store is still the same one on a page
+  // that is open meanwhile.
+  @override
+  bool operator ==(Object other) =>
+      other is OnlineStore && other.name.toLowerCase() == name.toLowerCase();
+
+  @override
+  int get hashCode => name.toLowerCase().hashCode;
+
+  Map<String, Object?> _toJson() => {
+    'name': name,
+    'kind': kind.name,
+    if (aliases.isNotEmpty) 'aliases': aliases,
+    if (chosenLogo != null) 'logo': chosenLogo,
+    if (original != null) 'original': original,
+  };
+
+  static OnlineStore _fromJson(Map<String, dynamic> json) => OnlineStore.custom(
+    json['name'] as String,
+    kind: StoreKind.values.asNameMap()[json['kind']] ?? StoreKind.other,
+    aliases: [...?(json['aliases'] as List?)?.cast<String>()],
+    chosenLogo: json['logo'] as String?,
+    changing: OnlineStores.builtIn
+        .where((s) => s.original == json['original'])
+        .firstOrNull,
+  );
 }
 
 /// Food delivery, grocery and shopping apps, recognised from a transaction's
@@ -86,50 +150,160 @@ class OnlineStores {
     OnlineStore('Tata 1mg', StoreKind.health, r'\b1mg'),
     OnlineStore('PharmEasy', StoreKind.health, r'pharmeasy'),
     OnlineStore('Netmeds', StoreKind.health, r'netmeds'),
+    OnlineStore(
+      'Urban Company',
+      StoreKind.services,
+      r'urban ?(?:company|clap)',
+    ),
   ];
 
-  static const _customKey = 'customOnlineStores';
+  /// Where stores were kept when they had only a name.
+  static const _oldKey = 'customOnlineStores';
+  static const _key = 'onlineStores';
 
-  /// Stores the user added. Kept only on this device.
-  static List<OnlineStore> custom = [];
+  /// Stores the user added. Kept only on this device, like the changes to
+  /// those known from the start.
+  static List<OnlineStore> get custom => _custom;
+  static List<OnlineStore> _custom = [];
+  static set custom(List<OnlineStore> stores) {
+    _custom = stores;
+    _found.clear();
+  }
 
-  static Iterable<OnlineStore> get all => builtIn.followedBy(custom);
+  /// Changed ones, by their original name.
+  static Map<String, OnlineStore> _changed = {};
+
+  /// Original names of those the user deleted.
+  static Set<String> _deleted = {};
+
+  static List<OnlineStore> get deleted => [
+    for (final s in builtIn)
+      if (_deleted.contains(s.original)) s,
+  ];
+
+  /// The store found in each text so far. Every page goes over all the
+  /// transactions several times, and matching them is slow.
+  static final Map<String, OnlineStore?> _found = {};
+
+  static Iterable<OnlineStore> get all => [
+    for (final s in builtIn)
+      if (!_deleted.contains(s.original)) _changed[s.original] ?? s,
+    ...custom,
+  ];
 
   static Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();
-    custom = [
-      for (final name in prefs.getStringList(_customKey) ?? const <String>[])
-        OnlineStore.custom(name),
+    var saved = const <String, dynamic>{};
+    try {
+      if (prefs.getString(_key) case final text?) {
+        saved = json.decode(text) as Map<String, dynamic>;
+      }
+    } on FormatException {
+      // Unreadable: start over with the usual stores.
+    }
+    List<OnlineStore> stores(String key) => [
+      for (final s in saved[key] as List? ?? const [])
+        OnlineStore._fromJson(s as Map<String, dynamic>),
     ];
+    _changed = {
+      for (final s in stores('changed'))
+        if (s.original case final original?) original: s,
+    };
+    _deleted = {...?(saved['deleted'] as List?)?.cast<String>()};
+    custom = saved.isNotEmpty
+        ? stores('custom')
+        : [
+            for (final name in prefs.getStringList(_oldKey) ?? const <String>[])
+              OnlineStore.custom(name),
+          ];
   }
+
+  /// The store called [name], if there is one besides [except].
+  static OnlineStore? called(String name, {OnlineStore? except}) => all
+      .where(
+        (s) => s != except && s.name.toLowerCase() == name.trim().toLowerCase(),
+      )
+      .firstOrNull;
 
   /// Returns the store called [name], adding it if it isn't known yet.
   static Future<OnlineStore> add(String name) async {
-    final known = all
-        .where((s) => s.name.toLowerCase() == name.toLowerCase())
-        .firstOrNull;
-    if (known != null) return known;
-    final store = OnlineStore.custom(name);
-    custom = [...custom, store];
-    await _save();
-    return store;
+    if (called(name) case final known?) return known;
+    await save(OnlineStore.custom(name.trim()));
+    return called(name)!;
   }
 
+  /// Adds [store], or puts it in the place of [old].
+  static Future<void> save(OnlineStore store, {OnlineStore? old}) async {
+    // One deleted before comes back under its own name.
+    final again = old != null
+        ? null
+        : deleted
+              .where((s) => s.name.toLowerCase() == store.name.toLowerCase())
+              .firstOrNull;
+    final original = old?.original ?? again?.original;
+    if (again != null) {
+      _deleted.remove(original);
+      if (store.kind != StoreKind.other || store.chosenLogo != null) {
+        _changed[original!] = _changing(store, again);
+      }
+    } else if (original != null) {
+      _changed[original] = _changing(store, old!);
+    } else if (old != null) {
+      _custom = [for (final s in _custom) s == old ? store : s];
+    } else {
+      _custom = [..._custom, store];
+    }
+    await _save();
+  }
+
+  static OnlineStore _changing(OnlineStore store, OnlineStore from) =>
+      OnlineStore.custom(
+        store.name,
+        kind: store.kind,
+        aliases: store.aliases,
+        chosenLogo: store.chosenLogo,
+        changing: from,
+      );
+
+  /// Its payments stay; they are just no online orders anymore.
   static Future<void> remove(OnlineStore store) async {
-    custom = [...custom]..remove(store);
+    if (store.original case final original?) {
+      _deleted.add(original);
+      _changed.remove(original);
+    } else {
+      _custom = [..._custom]..remove(store);
+    }
+    await _save();
+  }
+
+  static Future<void> restore(OnlineStore store) async {
+    _deleted.remove(store.original);
     await _save();
   }
 
   static Future<void> _save() async {
+    _found.clear();
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setStringList(_customKey, [for (final s in custom) s.name]);
+    await prefs.setString(
+      _key,
+      json.encode({
+        'custom': [for (final s in _custom) s._toJson()],
+        'changed': [for (final s in _changed.values) s._toJson()],
+        'deleted': [..._deleted],
+      }),
+    );
   }
 
   static OnlineStore? of(Transaction t) {
     if (t.type == 'transfer') return null;
     final text = [t.description, t.upiId, t.notes].nonNulls.join('\n');
-    return all.where((s) => s._pattern.hasMatch(text)).firstOrNull;
+    return _found.putIfAbsent(text, () => inText(text));
   }
+
+  /// The user's own come first: they may be more exact, like "Amazon Fresh".
+  static OnlineStore? inText(String text) =>
+      custom.where((s) => s.isIn(text)).firstOrNull ??
+      all.where((s) => s.original != null && s.isIn(text)).firstOrNull;
 }
 
 /// Online orders within a stretch of time.
@@ -152,7 +326,7 @@ class OnlineSpending {
   );
 
   factory OnlineSpending.between(
-    List<Transaction> all,
+    Iterable<Transaction> all,
     DateTime start,
     DateTime end,
   ) {
@@ -185,7 +359,12 @@ class OnlineSpending {
   }
 
   factory OnlineSpending.during(List<Transaction> all, Period period) =>
-      OnlineSpending.between(all, period.start, period.end);
+      OnlineSpending.between(
+        // Several chosen periods can have gaps between them.
+        all.where((t) => period.contains(t.date)),
+        period.start,
+        period.end,
+      );
 
   /// The period before [period], cut at the same point if [period] is still
   /// running: comparing half a month with a whole one says nothing.

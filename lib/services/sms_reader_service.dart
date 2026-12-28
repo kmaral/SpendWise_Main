@@ -55,7 +55,7 @@ class SmsReaderService {
         );
         final parsed = TransactionMessageParser.parse(
           id: 'sms_$hash',
-          source: MessageSource.sms,
+
           sender: sender,
           body: body,
           date: date,

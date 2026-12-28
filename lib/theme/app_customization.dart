@@ -93,6 +93,18 @@ enum AppStartPage {
   final String label;
 }
 
+/// Pages that show one period at a time, each with its own usual view.
+enum PeriodArea {
+  /// The dashboard, UPI, payment methods, online orders and categories. They
+  /// stay on the same view.
+  dashboard('Dashboard'),
+  transactions('Transactions'),
+  reports('Reports');
+
+  const PeriodArea(this.label);
+  final String label;
+}
+
 /// The user's look-and-feel choices. Kept only on this device.
 @immutable
 class AppCustomization {
@@ -100,27 +112,34 @@ class AppCustomization {
   final AppTextSize textSize;
   final AppStartPage startPage;
 
-  /// The view spending pages open in.
-  final PeriodUnit period;
+  /// The view each area opens in, where the user chose one; see [viewOf].
+  final Map<PeriodArea, PeriodUnit> views;
 
   const AppCustomization({
     this.accent = AppAccent.violet,
     this.textSize = AppTextSize.standard,
     this.startPage = AppStartPage.dashboard,
-    this.period = PeriodUnit.month,
+    this.views = const {},
   });
+
+  PeriodUnit viewOf(PeriodArea area) => views[area] ?? PeriodUnit.month;
 
   static const _accentKey = 'customAccent';
   static const _textSizeKey = 'customTextSize';
   static const _startPageKey = 'customStartPage';
-  static const _periodKey = 'customPeriod';
+
+  /// One view for all pages, from before each area had its own.
+  static const _sharedViewKey = 'customPeriod';
+  static String _viewKey(PeriodArea area) => 'customPeriod.${area.name}';
 
   /// The live choices; the app rebuilds when this changes.
   static final current = ValueNotifier(const AppCustomization());
 
-  /// The view in use right now. Starts as [period]; switching it on one page
-  /// carries over to the others until the app restarts.
-  static final activePeriod = ValueNotifier(PeriodUnit.month);
+  /// The view in use right now in each area. Starts as [viewOf]; switching it
+  /// on a page lasts until the app restarts.
+  static final activeViews = {
+    for (final area in PeriodArea.values) area: ValueNotifier(PeriodUnit.month),
+  };
 
   static Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();
@@ -134,32 +153,44 @@ class AppCustomization {
         AppStartPage.values,
         AppStartPage.dashboard,
       ),
-      period: read(_periodKey, PeriodUnit.values, PeriodUnit.month),
+      views: {
+        for (final area in PeriodArea.values)
+          area: read(
+            _viewKey(area),
+            PeriodUnit.values,
+            read(_sharedViewKey, PeriodUnit.values, PeriodUnit.month),
+          ),
+      },
     );
-    activePeriod.value = current.value.period;
+    for (final area in PeriodArea.values) {
+      activeViews[area]!.value = current.value.viewOf(area);
+    }
   }
 
   static Future<void> save(AppCustomization value) async {
-    if (value.period != current.value.period) {
-      activePeriod.value = value.period;
+    for (final area in PeriodArea.values) {
+      final view = value.viewOf(area);
+      if (view != current.value.viewOf(area)) activeViews[area]!.value = view;
     }
     current.value = value;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_accentKey, value.accent.name);
     await prefs.setString(_textSizeKey, value.textSize.name);
     await prefs.setString(_startPageKey, value.startPage.name);
-    await prefs.setString(_periodKey, value.period.name);
+    for (final area in PeriodArea.values) {
+      await prefs.setString(_viewKey(area), value.viewOf(area).name);
+    }
   }
 
   AppCustomization copyWith({
     AppAccent? accent,
     AppTextSize? textSize,
     AppStartPage? startPage,
-    PeriodUnit? period,
+    Map<PeriodArea, PeriodUnit>? views,
   }) => AppCustomization(
     accent: accent ?? this.accent,
     textSize: textSize ?? this.textSize,
     startPage: startPage ?? this.startPage,
-    period: period ?? this.period,
+    views: views ?? this.views,
   );
 }

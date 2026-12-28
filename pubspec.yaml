@@ -60,7 +60,9 @@ dependencies:
   # The following adds the Cupertino Icons font to your application.
   # Use with the CupertinoIcons class for iOS style icons.
   cupertino_icons: ^1.0.8
-  http: ^1.7.0
+  # Newer 0.9.4 pairs with an iOS part that does not compile on Flutter 3.35.
+  workmanager: ^0.9.0
+  workmanager_platform_interface: 0.9.3
 
 dev_dependencies:
   flutter_test:
@@ -98,6 +100,8 @@ flutter:
     - assets/icon/spendwise.png
     - assets/icon/spendwise_rupee_spin.gif
     - assets/icon/spendwise_rupee_spin_upright.gif
+    - assets/brands/
+    - assets/pictures/
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images

@@ -11,8 +11,14 @@ class GradientHeroCard extends StatelessWidget {
   final IconData? icon;
   final Widget? trailing;
   final List<Widget>? footer;
+
+  /// Shown below the footer, over the full width.
+  final Widget? bottom;
   final Gradient? gradient;
   final EdgeInsetsGeometry padding;
+
+  /// Whether it casts a glow on what is below it.
+  final bool glow;
 
   const GradientHeroCard({
     super.key,
@@ -21,8 +27,10 @@ class GradientHeroCard extends StatelessWidget {
     this.icon,
     this.trailing,
     this.footer,
+    this.bottom,
     this.gradient,
     this.padding = const EdgeInsets.all(24),
+    this.glow = true,
   });
 
   @override
@@ -32,16 +40,17 @@ class GradientHeroCard extends StatelessWidget {
       width: double.infinity,
       padding: padding,
       decoration: BoxDecoration(
-        gradient: gradient ??
-            HeaderColors.gradientOf(context),
+        gradient: gradient ?? HeaderColors.gradientOf(context),
         borderRadius: BorderRadius.circular(28),
-        boxShadow: [
-          BoxShadow(
-            color: cs.primary.withValues(alpha: 0.35),
-            blurRadius: 24,
-            offset: const Offset(0, 10),
-          ),
-        ],
+        boxShadow: !glow
+            ? null
+            : [
+                BoxShadow(
+                  color: cs.primary.withValues(alpha: 0.35),
+                  blurRadius: 24,
+                  offset: const Offset(0, 10),
+                ),
+              ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -49,7 +58,11 @@ class GradientHeroCard extends StatelessWidget {
           Row(
             children: [
               if (icon != null) ...[
-                Icon(icon, color: Colors.white.withValues(alpha: 0.85), size: 18),
+                Icon(
+                  icon,
+                  color: Colors.white.withValues(alpha: 0.85),
+                  size: 18,
+                ),
                 const SizedBox(width: 6),
               ],
               Expanded(
@@ -79,6 +92,7 @@ class GradientHeroCard extends StatelessWidget {
             const SizedBox(height: 18),
             Row(children: footer!),
           ],
+          if (bottom != null) ...[const SizedBox(height: 16), bottom!],
         ],
       ),
     );

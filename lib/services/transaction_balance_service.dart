@@ -20,12 +20,19 @@ class TransactionBalanceService {
       DataManager.getLoans(),
     ).wait;
 
+    // Expenses booked on a loan didn't use to count as paying it. Changing
+    // such an old one must not start to: it may have been recorded by hand.
+    final uncounted = {
+      for (final t in removed)
+        if (!countsTowardsLoan(t, loans)) (t.id, t.paidLoanId),
+    };
     final touched = <String>{};
     for (final t in removed) {
       touched.addAll(_apply(t, accounts, cards, loans, undo: true));
     }
     for (final t in added) {
-      touched.addAll(_apply(t, accounts, cards, loans));
+      final skipLoan = uncounted.contains((t.id, t.paidLoanId));
+      touched.addAll(_apply(t, accounts, cards, loans, skipLoan: skipLoan));
     }
 
     // One at a time: local storage rewrites the whole list on every save.
@@ -40,6 +47,14 @@ class TransactionBalanceService {
     }
   }
 
+  /// Whether [t], already saved, was counted as a payment of its loan.
+  static bool countsTowardsLoan(Transaction t, List<Loan> loans) {
+    final id = t.paidLoanId;
+    if (id == null || t.type != 'expense') return true;
+    final loan = loans.where((l) => 'loan_${l.id}' == id).firstOrNull;
+    return loan == null || loan.paymentWith(t.id) != null;
+  }
+
   /// Returns the ids of the balances it changed.
   static Set<String> _apply(
     Transaction t,
@@ -47,6 +62,7 @@ class TransactionBalanceService {
     List<CreditCard> cards,
     List<Loan> loans, {
     bool undo = false,
+    bool skipLoan = false,
   }) {
     final touched = <String>{};
 
@@ -65,10 +81,23 @@ class TransactionBalanceService {
       } else if (id.startsWith('loan_')) {
         // Only money paid towards a loan changes it.
         final loan = loans.where((l) => 'loan_${l.id}' == id).firstOrNull;
-        if (loan == null || !moneyIn) return;
-        final paid = undo ? -t.amount : t.amount;
-        loan.paidAmount += paid;
-        loan.remainingAmount -= paid;
+        if (loan == null || id != t.paidLoanId || skipLoan) return;
+        // Where a transfer comes from isn't what it pays.
+        if (t.type == 'transfer' && !moneyIn) return;
+        if (undo) {
+          if (!countsTowardsLoan(t, loans)) return;
+          loan.unpay(t.id, t.amount);
+        } else {
+          loan.pay(
+            LoanPayment(
+              id: t.id,
+              amount: t.amount,
+              date: t.date,
+              notes: t.description,
+              isExtra: t.extraPayment,
+            ),
+          );
+        }
       } else {
         final account = accounts.where((a) => a.id == id).firstOrNull;
         if (account == null) return;

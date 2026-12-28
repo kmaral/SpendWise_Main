@@ -4,11 +4,19 @@ import 'package:intl/intl.dart';
 
 import '../../data/data_manager.dart';
 import '../../models/models.dart';
+import '../../utils/online_orders.dart';
+import '../../widgets/brand_logo.dart';
 import '../../widgets/empty_state.dart';
-import '../../widgets/gradient_hero_card.dart';
+import '../../theme/app_colors.dart';
+import '../../widgets/glass_card.dart';
+import '../../widgets/online_store.dart';
+import '../../widgets/soft_panel.dart';
 import '../../widgets/period_navigator.dart';
+import '../../theme/app_customization.dart';
+import '../../widgets/transaction_filter_bar.dart';
 import '../../utils/money_format.dart';
 import '../../utils/period.dart';
+import '../../utils/transaction_filter.dart';
 import '../../utils/uncategorized.dart';
 import '../transactions/transactions_screens.dart' show EditTransactionScreen;
 
@@ -47,6 +55,10 @@ class ReportsScreen extends StatefulWidget {
   final List<Category> categories;
   final String currency;
 
+  /// What to start on: the categories, and a period other than the present.
+  final bool byCategory;
+  final Period? period;
+
   /// Called after a transaction opened from here may have been changed.
   final VoidCallback? onChanged;
 
@@ -55,6 +67,8 @@ class ReportsScreen extends StatefulWidget {
     required this.transactions,
     required this.categories,
     required this.currency,
+    this.byCategory = false,
+    this.period,
     this.onChanged,
   });
 
@@ -63,9 +77,12 @@ class ReportsScreen extends StatefulWidget {
 }
 
 class _ReportsScreenState extends State<ReportsScreen> with PeriodPage {
-  bool _byCategory = false;
+  @override
+  PeriodArea get periodArea => PeriodArea.reports;
+
+  TransactionFilter _filter = const TransactionFilter();
+  late bool _byCategory = widget.byCategory;
   _CategoryView _categoryView = _CategoryView.category;
-  int _touchedExpPieIndex = -1;
   String _trendChartType = 'bar';
 
   static const List<Color> _expensePieColors = [
@@ -82,6 +99,12 @@ class _ReportsScreenState extends State<ReportsScreen> with PeriodPage {
   ];
 
   @override
+  void initState() {
+    super.initState();
+    if (widget.period case final shown?) period = shown;
+  }
+
+  @override
   void didUpdateWidget(ReportsScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.transactions != widget.transactions ||
@@ -90,11 +113,27 @@ class _ReportsScreenState extends State<ReportsScreen> with PeriodPage {
     }
   }
 
+  void _setFilter(TransactionFilter filter) => setState(() => _filter = filter);
+
+  bool _isShown(Transaction t) => period.contains(t.date) && _filter.matches(t);
+
   @override
   Widget build(BuildContext context) {
     return Column(
       children: [
-        PeriodNavigator(selected: period, onChanged: setPeriod),
+        PeriodNavigator(
+          selected: period,
+          onChanged: setPeriod,
+          trailing: TransactionFilterButton(
+            filter: _filter,
+            transactions: widget.transactions
+                .where((t) => period.contains(t.date))
+                .toList(),
+            currency: widget.currency,
+            onChanged: _setFilter,
+          ),
+        ),
+        ActiveFilterChips(filter: _filter, onChanged: _setFilter),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
           child: SizedBox(
@@ -127,9 +166,7 @@ class _ReportsScreenState extends State<ReportsScreen> with PeriodPage {
   // ── Overview ──────────────────────────────────────────────────────────────────
 
   Widget _buildOverview() {
-    final periodTrans = widget.transactions
-        .where((t) => period.contains(t.date))
-        .toList();
+    final periodTrans = widget.transactions.where(_isShown).toList();
 
     final income = periodTrans
         .where((t) => t.type == 'income')
@@ -159,58 +196,102 @@ class _ReportsScreenState extends State<ReportsScreen> with PeriodPage {
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
       children: [
-        _SummaryCard(
-          label: period.label,
-          income: income,
-          expense: expense,
-          count: periodTrans.length,
-          currency: widget.currency,
-        ),
+        _buildSummary(periodTrans),
         const SizedBox(height: 16),
 
-        if (periodTrans.isNotEmpty && period.unit != PeriodUnit.day) ...[
+        if (periodTrans.isNotEmpty && period.slices.isNotEmpty) ...[
           ..._buildTrend(periodTrans),
           const SizedBox(height: 16),
         ],
 
         if (sortedExp.isNotEmpty) ...[
-          _buildExpensePieChart(sortedExp, expense),
+          ..._buildSpending(sortedExp, expense),
           const SizedBox(height: 20),
         ],
 
         if (sortedInc.isNotEmpty) ...[
-          _SectionHeader(
-            title: 'Income Sources',
-            icon: Icons.trending_up,
-            color: const Color(0xFF16A34A),
-            total: income,
-            currency: widget.currency,
+          ListTitle(
+            'Income sources',
+            amount: formatMoney(income, widget.currency, decimals: 0),
           ),
-          const SizedBox(height: 10),
-          ...sortedInc.map((e) {
-            final cat = _findCat(e.key);
-            final total = _sum(e.value);
-            return _CategoryCard(
-              cat: cat,
-              name: e.key,
-              total: total,
-              count: e.value.length,
-              pct: income > 0 ? total / income * 100 : 0,
-              currency: widget.currency,
-              isIncome: true,
-              onTap: () => _showCatSheet(context, e.key, cat, e.value),
-            );
-          }),
+          SoftPanel(
+            margin: EdgeInsets.zero,
+            child: Column(
+              children: [
+                for (final MapEntry(key: name, value: list) in sortedInc)
+                  _categoryRow(name, list, income),
+              ],
+            ),
+          ),
         ],
 
-        if (periodTrans.isEmpty)
-          EmptyState(
-            icon: Icons.receipt_long_outlined,
-            title: 'No transactions ${period.inWords}',
-          ),
+        if (_filter.isActive && periodTrans.isNotEmpty)
+          ..._buildMatches(periodTrans),
+        if (periodTrans.isEmpty) _buildEmpty(),
       ],
     );
   }
+
+  /// The transactions behind the numbers: the latest here, all in a sheet.
+  List<Widget> _buildMatches(List<Transaction> matches) {
+    const shown = 10;
+    final latest = [...matches]..sort((a, b) => b.date.compareTo(a.date));
+    return [
+      const SizedBox(height: 16),
+      Text(
+        'Matching transactions (${matches.length})',
+        style: Theme.of(
+          context,
+        ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+      ),
+      const SizedBox(height: 10),
+      for (final t in latest.take(shown))
+        _TxnTile(
+          t: t,
+          color: t.type == 'income'
+              ? const Color(0xFF16A34A)
+              : const Color(0xFFE11D48),
+          currency: widget.currency,
+          onTap: () => _openTransaction(t, matches, _isShown),
+        ),
+      if (latest.length > shown)
+        TextButton(
+          onPressed: () => _showSliceSheet(
+            context,
+            _SliceData(
+              PeriodSlice(period.start, period.end, '', period.label),
+              matches,
+            ),
+          ),
+          child: Text('See all ${latest.length}'),
+        ),
+    ];
+  }
+
+  Future<void> _chooseFilter() async {
+    final picked = await showTransactionFilter(
+      context,
+      filter: _filter,
+      transactions: widget.transactions
+          .where((t) => period.contains(t.date))
+          .toList(),
+      currency: widget.currency,
+    );
+    if (picked != null && mounted) _setFilter(picked);
+  }
+
+  Widget _buildEmpty() => _filter.isActive
+      ? EmptyState(
+          icon: Icons.filter_list_off,
+          title: 'Nothing matches this filter',
+          subtitle: 'Try another date or clear the filter',
+          actionLabel: 'Clear filter',
+          onAction: () => _setFilter(const TransactionFilter()),
+        )
+      : EmptyState(
+          icon: Icons.receipt_long_outlined,
+          title: 'No transactions ${period.inWords}',
+        );
 
   // ── Trend ─────────────────────────────────────────────────────────────────────
 
@@ -225,14 +306,8 @@ class _ReportsScreenState extends State<ReportsScreen> with PeriodPage {
 
     return [
       // Chart card with bar / line toggle
-      Card(
-        elevation: 0,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-          side: BorderSide(
-            color: Theme.of(context).colorScheme.outline.withValues(alpha: 0.2),
-          ),
-        ),
+      SoftPanel(
+        margin: EdgeInsets.zero,
         child: Padding(
           padding: const EdgeInsets.all(20),
           child: Column(
@@ -250,7 +325,9 @@ class _ReportsScreenState extends State<ReportsScreen> with PeriodPage {
                   ),
                   Container(
                     decoration: BoxDecoration(
-                      color: Colors.grey.withValues(alpha: 0.12),
+                      color: Theme.of(
+                        context,
+                      ).colorScheme.onSurface.withValues(alpha: 0.1),
                       borderRadius: BorderRadius.circular(10),
                     ),
                     child: Row(
@@ -274,7 +351,9 @@ class _ReportsScreenState extends State<ReportsScreen> with PeriodPage {
                             show: true,
                             drawVerticalLine: false,
                             getDrawingHorizontalLine: (v) => FlLine(
-                              color: Colors.grey.withValues(alpha: 0.15),
+                              color: Theme.of(
+                                context,
+                              ).colorScheme.onSurface.withValues(alpha: 0.1),
                               strokeWidth: 1,
                             ),
                           ),
@@ -317,20 +396,21 @@ class _ReportsScreenState extends State<ReportsScreen> with PeriodPage {
                       ),
               ),
               const SizedBox(height: 12),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  _legend(const Color(0xFF16A34A), 'Income'),
-                  const SizedBox(width: 24),
-                  _legend(const Color(0xFFE11D48), 'Expense'),
-                ],
+              Center(
+                child: Wrap(
+                  spacing: 24,
+                  children: [
+                    _legend(const Color(0xFF16A34A), 'Income'),
+                    _legend(const Color(0xFFE11D48), 'Expense'),
+                  ],
+                ),
               ),
               if (_trendChartType == 'bar') ...[
                 const SizedBox(height: 6),
                 Center(
                   child: Text(
                     'Tap a bar to see that $name',
-                    style: TextStyle(fontSize: 11, color: Colors.grey[500]),
+                    style: fadedText(context, size: 11),
                   ),
                 ),
               ],
@@ -338,157 +418,71 @@ class _ReportsScreenState extends State<ReportsScreen> with PeriodPage {
           ),
         ),
       ),
-      const SizedBox(height: 16),
+      const SizedBox(height: 10),
 
-      ...slices
-          .where((d) => d.list.isNotEmpty)
-          .map(
-            (d) => Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: _SliceTile(
-                data: d,
-                currency: widget.currency,
-                onTap: () => _showSliceSheet(context, d),
-              ),
-            ),
+      if (slices.any((d) => d.list.isNotEmpty))
+        SoftPanel(
+          margin: EdgeInsets.zero,
+          child: Column(
+            children: [
+              for (final d in slices)
+                if (d.list.isNotEmpty)
+                  _SliceTile(
+                    data: d,
+                    currency: widget.currency,
+                    onTap: () => _showSliceSheet(context, d),
+                  ),
+            ],
           ),
+        ),
     ];
   }
 
-  // ── Pie chart (monthly expense breakdown) ────────────────────────────────────
+  // ── Where the money went ──────────────────────────────────────────────────────
 
-  Widget _buildExpensePieChart(
+  /// The largest expense categories; the Categories tab has them all.
+  List<Widget> _buildSpending(
     List<MapEntry<String, List<Transaction>>> sortedExp,
     double totalExpense,
   ) {
-    return Card(
-      elevation: 0,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(20),
-        side: BorderSide(
-          color: Theme.of(context).colorScheme.outline.withValues(alpha: 0.2),
-        ),
+    const shown = 5;
+    return [
+      ListTitle(
+        'Where it went',
+        amount: formatMoney(totalExpense, widget.currency, decimals: 0),
       ),
-      child: Padding(
-        padding: const EdgeInsets.all(20),
+      SoftPanel(
+        margin: EdgeInsets.zero,
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    'Expense Breakdown',
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  'Tap slice to view',
-                  style: TextStyle(fontSize: 11, color: Colors.grey[500]),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            SizedBox(
-              height: 210,
-              child: PieChart(
-                PieChartData(
-                  pieTouchData: PieTouchData(
-                    touchCallback:
-                        (FlTouchEvent event, PieTouchResponse? response) {
-                          if (!mounted) return;
-                          if (event is FlTapUpEvent) {
-                            final idx =
-                                response?.touchedSection?.touchedSectionIndex;
-                            if (idx != null &&
-                                idx >= 0 &&
-                                idx < sortedExp.length) {
-                              final e = sortedExp[idx];
-                              final cat = _findCat(e.key);
-                              _showCatSheet(context, e.key, cat, e.value);
-                            }
-                            setState(() => _touchedExpPieIndex = -1);
-                          } else {
-                            setState(() {
-                              _touchedExpPieIndex =
-                                  response
-                                      ?.touchedSection
-                                      ?.touchedSectionIndex ??
-                                  -1;
-                            });
-                          }
-                        },
-                  ),
-                  sections: List.generate(sortedExp.length, (i) {
-                    final e = sortedExp[i];
-                    final total = _sum(e.value);
-                    final pct = totalExpense > 0
-                        ? total / totalExpense * 100
-                        : 0.0;
-                    final isTouched = i == _touchedExpPieIndex;
-                    final sectionColor =
-                        _expensePieColors[i % _expensePieColors.length];
-                    return PieChartSectionData(
-                      value: total,
-                      color: sectionColor,
-                      title: pct >= 5 ? '${pct.toStringAsFixed(1)}%' : '',
-                      radius: isTouched ? 85 : 70,
-                      titleStyle: TextStyle(
-                        fontSize: isTouched ? 13 : 11,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.white,
-                        shadows: const [
-                          Shadow(color: Colors.black26, blurRadius: 4),
-                        ],
-                      ),
-                      titlePositionPercentageOffset: 0.65,
-                    );
-                  }),
-                  centerSpaceRadius: 44,
-                  sectionsSpace: 2,
-                ),
+            for (final MapEntry(key: name, value: list) in sortedExp.take(
+              shown,
+            ))
+              _categoryRow(name, list, totalExpense),
+            if (sortedExp.length > shown)
+              TextButton(
+                onPressed: () => setState(() => _byCategory = true),
+                child: Text('See all ${sortedExp.length} categories'),
               ),
-            ),
-            const SizedBox(height: 14),
-            Wrap(
-              spacing: 16,
-              runSpacing: 8,
-              children: sortedExp.map((e) {
-                final cat = _findCat(e.key);
-                final total = _sum(e.value);
-                final pct = totalExpense > 0 ? total / totalExpense * 100 : 0.0;
-                final index = sortedExp.indexOf(e);
-                final indicatorColor =
-                    _expensePieColors[index % _expensePieColors.length];
-                return GestureDetector(
-                  onTap: () => _showCatSheet(context, e.key, cat, e.value),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        width: 10,
-                        height: 10,
-                        decoration: BoxDecoration(
-                          color: indicatorColor,
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        '${e.key} ${pct.toStringAsFixed(1)}%',
-                        style: const TextStyle(fontSize: 11),
-                      ),
-                    ],
-                  ),
-                );
-              }).toList(),
-            ),
           ],
         ),
       ),
+    ];
+  }
+
+  Widget _categoryRow(String name, List<Transaction> list, double whole) {
+    final cat = _findCat(name), total = _sum(list);
+    return SoftRow(
+      logo: CategoryLogo(cat),
+      title: name,
+      caption: '${list.length} transaction${list.length == 1 ? '' : 's'}',
+      progress: whole > 0 ? total / whole : 0,
+      progressColor: cat.colorData,
+      amount: AmountAndNote(
+        formatMoney(total, widget.currency, decimals: 0),
+        note: whole > 0 ? '${(total / whole * 100).toStringAsFixed(1)}%' : null,
+      ),
+      onTap: () => _showCatSheet(context, name, cat, list),
     );
   }
 
@@ -552,7 +546,9 @@ class _ReportsScreenState extends State<ReportsScreen> with PeriodPage {
           show: true,
           drawVerticalLine: false,
           getDrawingHorizontalLine: (v) => FlLine(
-            color: Colors.grey.withValues(alpha: 0.15),
+            color: Theme.of(
+              context,
+            ).colorScheme.onSurface.withValues(alpha: 0.1),
             strokeWidth: 1,
           ),
         ),
@@ -656,21 +652,30 @@ class _ReportsScreenState extends State<ReportsScreen> with PeriodPage {
   // ── Category ──────────────────────────────────────────────────────────────────
 
   Widget _buildCategoryReport() {
-    final periodTrans = widget.transactions
-        .where((t) => period.contains(t.date))
-        .toList();
+    final periodTrans = widget.transactions.where(_isShown).toList();
 
     final view = _categoryView;
     final names = <String>{
-      if (view == _CategoryView.category)
+      // Unused ones too, unless the user is looking for something specific.
+      if (view == _CategoryView.category && !_filter.isActive)
         ...widget.categories.map((c) => c.name),
       // Includes "Uncategorized" and categories deleted since.
       for (final t in periodTrans.where((t) => t.type != 'transfer'))
         ...view.namesOf(t),
     };
-    final entries = names.map((name) {
+    // A chosen transaction can have other tags as well; leave those out.
+    if (view == _CategoryView.tag && _filter.tags.isNotEmpty) {
+      names.retainAll(_filter.tags);
+    }
+    // What the chosen categories spent without a tag belongs to their total.
+    final untagged = view == _CategoryView.tag && _filter.categories.isNotEmpty
+        ? periodTrans
+              .where((t) => t.type != 'transfer' && t.tags.isEmpty)
+              .toList()
+        : const <Transaction>[];
+    final entries = [...names, if (untagged.isNotEmpty) _noTag].map((name) {
       List<Transaction> of(String type) => periodTrans
-          .where((t) => t.type == type && view.namesOf(t).contains(name))
+          .where((t) => t.type == type && _isIn(t, name, view))
           .toList();
       final expTrans = of('expense'), incTrans = of('income');
       return _CatReportEntry(
@@ -692,7 +697,9 @@ class _ReportsScreenState extends State<ReportsScreen> with PeriodPage {
     // Each transaction once, however many tags it has.
     double total(String type) => _sum([
       for (final t in periodTrans)
-        if (t.type == type && view.namesOf(t).isNotEmpty) t,
+        if (t.type == type &&
+            (view.namesOf(t).isNotEmpty || untagged.contains(t)))
+          t,
     ]);
     final totalExpense = total('expense'), totalIncome = total('income');
     final subject = view == _CategoryView.tag ? 'Tag' : 'Category';
@@ -742,36 +749,39 @@ class _ReportsScreenState extends State<ReportsScreen> with PeriodPage {
                 selected: v == view,
                 onSelected: (_) => setState(() => _categoryView = v),
               ),
+            ActionChip(
+              avatar: const Icon(Icons.checklist, size: 18),
+              label: const Text('Choose several'),
+              onPressed: _chooseFilter,
+            ),
           ],
         ),
         const SizedBox(height: 12),
-        if (entries.isEmpty)
+        if (_filter.isActive && periodTrans.isNotEmpty) ...[
+          _buildSummary(periodTrans),
+          const SizedBox(height: 16),
+        ],
+        if (entries.isEmpty && (_filter.isActive || view != _CategoryView.tag))
+          _buildEmpty()
+        else if (entries.isEmpty)
           EmptyState(
             icon: Icons.local_offer_outlined,
             title: 'No tags ${period.inWords}',
             subtitle: 'Add tags when you add or edit a transaction',
           ),
         if (spent.isNotEmpty) ...[
-          _SectionHeader(
-            title: 'Expense by $subject',
-            icon: Icons.pie_chart_rounded,
-            color: const Color(0xFFE11D48),
-            total: totalExpense,
-            currency: widget.currency,
+          ListTitle(
+            'Expense by $subject',
+            amount: formatMoney(totalExpense, widget.currency, decimals: 0),
           ),
-          const SizedBox(height: 10),
           for (final e in spent) card(e),
           const SizedBox(height: 10),
         ],
         if (earned.isNotEmpty) ...[
-          _SectionHeader(
-            title: 'Income by $subject',
-            icon: Icons.trending_up,
-            color: const Color(0xFF16A34A),
-            total: totalIncome,
-            currency: widget.currency,
+          ListTitle(
+            'Income by $subject',
+            amount: formatMoney(totalIncome, widget.currency, decimals: 0),
           ),
-          const SizedBox(height: 10),
           for (final e in earned) card(e, income: true),
           const SizedBox(height: 10),
         ],
@@ -780,12 +790,36 @@ class _ReportsScreenState extends State<ReportsScreen> with PeriodPage {
     );
   }
 
+  /// Stands for transactions without a tag. The padding keeps it apart from a
+  /// tag the user named the same: their tags are trimmed.
+  static const _noTag = 'No tag ';
+
+  static bool _isIn(Transaction t, String name, _CategoryView view) =>
+      view == _CategoryView.tag && name == _noTag
+      ? t.tags.isEmpty
+      : view.namesOf(t).contains(name);
+
+  /// The total of what is shown, on both tabs.
+  Widget _buildSummary(List<Transaction> shown) => _SummaryCard(
+    income: _sum(shown.where((t) => t.type == 'income').toList()),
+    expense: _sum(shown.where((t) => t.type == 'expense').toList()),
+    count: shown.length,
+    currency: widget.currency,
+  );
+
   /// Budgets are per month; a day or week has nothing to compare with.
-  double? _budgetFor(Category cat) => switch (period.unit) {
-    PeriodUnit.month => cat.budgetLimit,
-    PeriodUnit.year => cat.budgetLimit == null ? null : cat.budgetLimit! * 12,
-    _ => null,
-  };
+  /// Nor does part of a category's spending, on one card or trip for example.
+  double? _budgetFor(Category cat) {
+    final months = period.budgetMonths, limit = cat.budgetLimit;
+    return months == null ||
+            limit == null ||
+            // One for the year says nothing about a month.
+            cat.budgetYearly && period.unit != PeriodUnit.year ||
+            _filter.source != null ||
+            _filter.tags.isNotEmpty
+        ? null
+        : limit * months;
+  }
 
   // ── Bottom sheets ─────────────────────────────────────────────────────────────
 
@@ -854,20 +888,14 @@ class _ReportsScreenState extends State<ReportsScreen> with PeriodPage {
                   padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
                   child: Row(
                     children: [
-                      Container(
-                        padding: const EdgeInsets.all(10),
-                        decoration: BoxDecoration(
-                          color: cat.colorData.withValues(alpha: 0.15),
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Icon(
-                          view == _CategoryView.tag
-                              ? Icons.local_offer_outlined
-                              : cat.iconData,
-                          color: cat.colorData,
-                          size: 22,
-                        ),
-                      ),
+                      view == _CategoryView.tag
+                          ? BrandLogo(
+                              null,
+                              icon: Icons.local_offer_outlined,
+                              color: cat.colorData,
+                              size: 42,
+                            )
+                          : CategoryLogo(cat, size: 42),
                       const SizedBox(width: 12),
                       Expanded(
                         child: Column(
@@ -884,7 +912,9 @@ class _ReportsScreenState extends State<ReportsScreen> with PeriodPage {
                               '${sorted.length} transaction${sorted.length == 1 ? '' : 's'}',
                               style: TextStyle(
                                 fontSize: 12,
-                                color: Colors.grey[500],
+                                color: Theme.of(
+                                  context,
+                                ).colorScheme.onSurface.withValues(alpha: 0.6),
                               ),
                             ),
                           ],
@@ -952,8 +982,8 @@ class _ReportsScreenState extends State<ReportsScreen> with PeriodPage {
                           all,
                           (t) =>
                               t.type == type &&
-                              period.contains(t.date) &&
-                              view.namesOf(t).contains(name),
+                              _isShown(t) &&
+                              _isIn(t, name, view),
                         );
                         if (!ctx.mounted) return;
                         if (latest.isEmpty) {
@@ -1040,7 +1070,9 @@ class _ReportsScreenState extends State<ReportsScreen> with PeriodPage {
                               '${sorted.length} transaction${sorted.length == 1 ? '' : 's'}',
                               style: TextStyle(
                                 fontSize: 12,
-                                color: Colors.grey[500],
+                                color: Theme.of(
+                                  context,
+                                ).colorScheme.onSurface.withValues(alpha: 0.6),
                               ),
                             ),
                           ],
@@ -1106,7 +1138,7 @@ class _ReportsScreenState extends State<ReportsScreen> with PeriodPage {
                           final latest = await _openTransaction(
                             t,
                             sorted,
-                            (t) => data.slice.contains(t.date),
+                            (t) => data.slice.contains(t.date) && _isShown(t),
                           );
                           if (!ctx.mounted) return;
                           if (latest.isEmpty) {
@@ -1162,7 +1194,7 @@ class _ReportsScreenState extends State<ReportsScreen> with PeriodPage {
         width: 40,
         height: 4,
         decoration: BoxDecoration(
-          color: Colors.grey[300],
+          color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6),
           borderRadius: BorderRadius.circular(2),
         ),
       ),
@@ -1203,6 +1235,7 @@ class _ReportsScreenState extends State<ReportsScreen> with PeriodPage {
   }
 
   Widget _legend(Color color, String label) => Row(
+    mainAxisSize: MainAxisSize.min,
     children: [
       Container(
         width: 20,
@@ -1253,14 +1286,12 @@ class _CatReportEntry {
 // ── Summary card ──────────────────────────────────────────────────────────────
 
 class _SummaryCard extends StatelessWidget {
-  final String label;
   final double income;
   final double expense;
   final int count;
   final String currency;
 
   const _SummaryCard({
-    required this.label,
     required this.income,
     required this.expense,
     required this.count,
@@ -1269,113 +1300,29 @@ class _SummaryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final balance = income - expense;
-    return GradientHeroCard(
-      label: '${label.toUpperCase()} · $count TXN${count == 1 ? '' : 'S'}',
-      icon: Icons.receipt_long_outlined,
-      amount: FittedBox(
-        fit: BoxFit.scaleDown,
-        alignment: Alignment.centerLeft,
-        child: Text(
-          '${balance >= 0 ? '' : '-'}${formatMoney(balance.abs(), currency)}',
+    // Of what came in; more can go out than that.
+    final spent = income > 0 ? expense / income : 0.0;
+    return GlassCard(
+      label: 'Balance',
+      count: '$count transaction${count == 1 ? '' : 's'}',
+      amount: formatMoney(income - expense, currency),
+      stats: [
+        (
+          'Income',
+          formatMoney(income, currency, decimals: 0),
+          AppColors.incomeDark,
         ),
-      ),
-      footer: [
-        Expanded(child: _stat('Income', income)),
-        Container(
-          width: 1,
-          height: 30,
-          color: Colors.white.withValues(alpha: 0.2),
+        (
+          'Expense',
+          formatMoney(expense, currency, decimals: 0),
+          AppColors.expenseDark,
         ),
-        Expanded(child: _stat('Expense', expense)),
       ],
-    );
-  }
-
-  Widget _stat(String label, double amount) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w600,
-              color: Colors.white.withValues(alpha: 0.8),
-            ),
-          ),
-          const SizedBox(height: 4),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: Text(
-              formatMoney(amount, currency, decimals: 0),
-              style: const TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w800,
-                color: Colors.white,
-              ),
-            ),
-          ),
+      parts: [
+        if (spent > 0 && spent <= 1) ...[
+          (label: 'Spent', share: spent, color: GlassCard.orange),
+          (label: 'Kept', share: 1 - spent, color: GlassCard.aqua),
         ],
-      ),
-    );
-  }
-}
-
-// ── Section header ────────────────────────────────────────────────────────────
-
-class _SectionHeader extends StatelessWidget {
-  final String title;
-  final IconData icon;
-  final Color color;
-  final double total;
-  final String currency;
-
-  const _SectionHeader({
-    required this.title,
-    required this.icon,
-    required this.color,
-    required this.total,
-    required this.currency,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Container(
-          padding: const EdgeInsets.all(6),
-          decoration: BoxDecoration(
-            color: color.withValues(alpha: 0.15),
-            borderRadius: BorderRadius.circular(8),
-          ),
-          child: Icon(icon, color: color, size: 18),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Text(
-            title,
-            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
-          ),
-        ),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-          decoration: BoxDecoration(
-            color: color.withValues(alpha: 0.1),
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Text(
-            formatMoney(total, currency, decimals: 0),
-            style: TextStyle(
-              fontWeight: FontWeight.bold,
-              fontSize: 13,
-              color: color,
-            ),
-          ),
-        ),
       ],
     );
   }
@@ -1421,173 +1368,145 @@ class _CategoryCard extends StatelessWidget {
     final color = cat.colorData;
     final isEmpty = count == 0;
 
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: Card(
-        elevation: 0,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
-          side: BorderSide(
-            color: color.withValues(alpha: isEmpty ? 0.1 : 0.25),
-            width: 1.5,
-          ),
-        ),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(16),
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: color.withValues(alpha: 0.15),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Icon(icon ?? cat.iconData, color: color, size: 20),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            name,
-                            style: const TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 14,
-                            ),
-                          ),
-                          Text(
-                            '$count transaction${count != 1 ? 's' : ''}',
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: Colors.grey[500],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.end,
+    return SoftPanel(
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  icon == null
+                      ? CategoryLogo(cat)
+                      : BrandLogo(null, icon: icon!, color: color, size: 40),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          formatMoney(total, currency, decimals: 0),
-                          style: TextStyle(
+                          name,
+                          style: const TextStyle(
                             fontWeight: FontWeight.bold,
-                            fontSize: 15,
-                            color: color,
+                            fontSize: 14,
                           ),
                         ),
-                        if (!isEmpty)
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: color.withValues(alpha: 0.12),
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Text(
-                              '${pct.toStringAsFixed(1)}%',
-                              style: TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.bold,
-                                color: color,
-                              ),
-                            ),
+                        Text(
+                          '$count transaction${count != 1 ? 's' : ''}',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: Theme.of(
+                              context,
+                            ).colorScheme.onSurface.withValues(alpha: 0.6),
                           ),
+                        ),
                       ],
                     ),
-                    if (onTap != null) ...[
-                      const SizedBox(width: 6),
-                      Icon(
-                        Icons.chevron_right,
-                        color: Colors.grey[400],
-                        size: 18,
+                  ),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Text(
+                        formatMoney(total, currency, decimals: 0),
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 15,
+                        ),
                       ),
+                      if (!isEmpty)
+                        Text(
+                          '${pct.toStringAsFixed(1)}%',
+                          style: fadedText(context),
+                        ),
                     ],
+                  ),
+                  if (onTap != null) ...[
+                    const SizedBox(width: 6),
+                    Icon(
+                      Icons.chevron_right,
+                      color: Theme.of(
+                        context,
+                      ).colorScheme.onSurface.withValues(alpha: 0.6),
+                      size: 18,
+                    ),
+                  ],
+                ],
+              ),
+              if (!isEmpty) ...[
+                const SizedBox(height: 10),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(6),
+                  child: LinearProgressIndicator(
+                    value: pct / 100,
+                    backgroundColor: color.withValues(alpha: 0.1),
+                    valueColor: AlwaysStoppedAnimation<Color>(color),
+                    minHeight: 5,
+                  ),
+                ),
+              ],
+              if (breakdown.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  children: [
+                    for (final e in breakdown)
+                      ActionChip(
+                        visualDensity: VisualDensity.compact,
+                        label: Text(
+                          '${e.key} ${formatMoney(e.value, currency, decimals: 0)}',
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                        onPressed: onBreakdownTap == null
+                            ? null
+                            : () => onBreakdownTap!(e.key),
+                      ),
                   ],
                 ),
-                if (!isEmpty) ...[
-                  const SizedBox(height: 10),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(6),
-                    child: LinearProgressIndicator(
-                      value: pct / 100,
-                      backgroundColor: color.withValues(alpha: 0.1),
-                      valueColor: AlwaysStoppedAnimation<Color>(color),
-                      minHeight: 5,
+              ],
+              if (budgetLimit != null && budgetLimit! > 0) ...[
+                const SizedBox(height: 8),
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  spacing: 8,
+                  children: [
+                    Text(
+                      'Budget: ${formatMoney(budgetLimit!, currency, decimals: 0)}',
+                      style: fadedText(context, size: 11),
                     ),
-                  ),
-                ],
-                if (breakdown.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 6,
-                    children: [
-                      for (final e in breakdown)
-                        ActionChip(
-                          visualDensity: VisualDensity.compact,
-                          label: Text(
-                            '${e.key} ${formatMoney(e.value, currency, decimals: 0)}',
-                            style: const TextStyle(fontSize: 12),
-                          ),
-                          onPressed: onBreakdownTap == null
-                              ? null
-                              : () => onBreakdownTap!(e.key),
-                        ),
-                    ],
-                  ),
-                ],
-                if (budgetLimit != null && budgetLimit! > 0) ...[
-                  const SizedBox(height: 8),
-                  Wrap(
-                    alignment: WrapAlignment.spaceBetween,
-                    spacing: 8,
-                    children: [
-                      Text(
-                        'Budget: ${formatMoney(budgetLimit!, currency, decimals: 0)}',
-                        style: TextStyle(fontSize: 11, color: Colors.grey[500]),
-                      ),
-                      Text(
-                        total > budgetLimit!
-                            ? 'Over budget!'
-                            : '${formatMoney(budgetLimit! - total, currency, decimals: 0)} left',
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: total > budgetLimit!
-                              ? const Color(0xFFE11D48)
-                              : const Color(0xFF16A34A),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(4),
-                    child: LinearProgressIndicator(
-                      value: (total / budgetLimit!).clamp(0.0, 1.0),
-                      backgroundColor: Colors.grey.withValues(alpha: 0.15),
-                      valueColor: AlwaysStoppedAnimation<Color>(
-                        total > budgetLimit!
+                    Text(
+                      total > budgetLimit!
+                          ? 'Over budget!'
+                          : '${formatMoney(budgetLimit! - total, currency, decimals: 0)} left',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: total > budgetLimit!
                             ? const Color(0xFFE11D48)
-                            : total / budgetLimit! > 0.7
-                            ? const Color(0xFFF59E0B)
                             : const Color(0xFF16A34A),
                       ),
-                      minHeight: 4,
                     ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(4),
+                  child: LinearProgressIndicator(
+                    value: (total / budgetLimit!).clamp(0.0, 1.0),
+                    backgroundColor: Colors.grey.withValues(alpha: 0.15),
+                    valueColor: AlwaysStoppedAnimation<Color>(
+                      total > budgetLimit!
+                          ? const Color(0xFFE11D48)
+                          : total / budgetLimit! > 0.7
+                          ? const Color(0xFFF59E0B)
+                          : const Color(0xFF16A34A),
+                    ),
+                    minHeight: 4,
                   ),
-                ],
+                ),
               ],
-            ),
+            ],
           ),
         ),
       ),
@@ -1613,92 +1532,21 @@ class _SliceTile extends StatelessWidget {
     final _SliceData(:income, :expense) = data;
     final count = data.list.length;
     final net = income - expense;
-    final netColor = net >= 0
-        ? const Color(0xFF16A34A)
-        : const Color(0xFFE11D48);
-
-    return Card(
-      elevation: 0,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
-        side: BorderSide(
-          color: Theme.of(context).colorScheme.outline.withValues(alpha: 0.2),
-        ),
+    String money(double v) => formatMoney(v, currency, decimals: 0);
+    return SoftRow(
+      title: data.slice.fullLabel,
+      caption: [
+        '$count transaction${count == 1 ? '' : 's'}',
+        if (income > 0) 'in ${money(income)}',
+        if (expense > 0) 'out ${money(expense)}',
+      ].join(' · '),
+      amount: AmountAndNote(
+        '${net >= 0 ? '+' : ''}${money(net)}',
+        amountColor: net >= 0
+            ? AppColors.income(context)
+            : AppColors.expense(context),
       ),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(14),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          child: Row(
-            children: [
-              Container(
-                width: 46,
-                padding: const EdgeInsets.symmetric(vertical: 6),
-                decoration: BoxDecoration(
-                  color: Theme.of(context).colorScheme.primaryContainer,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text(
-                    data.slice.label,
-                    style: TextStyle(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 13,
-                      color: Theme.of(context).colorScheme.primary,
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '$count transaction${count == 1 ? '' : 's'}',
-                      style: TextStyle(fontSize: 11, color: Colors.grey[500]),
-                    ),
-                    const SizedBox(height: 2),
-                    Wrap(
-                      spacing: 8,
-                      children: [
-                        Text(
-                          '↓${formatMoney(income, currency, decimals: 0)}',
-                          style: const TextStyle(
-                            fontSize: 11,
-                            color: Color(0xFF16A34A),
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        Text(
-                          '↑${formatMoney(expense, currency, decimals: 0)}',
-                          style: const TextStyle(
-                            fontSize: 11,
-                            color: Color(0xFFE11D48),
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              Text(
-                '${net >= 0 ? '+' : ''}${formatMoney(net, currency, decimals: 0)}',
-                style: TextStyle(
-                  fontWeight: FontWeight.bold,
-                  fontSize: 15,
-                  color: netColor,
-                ),
-              ),
-              const SizedBox(width: 6),
-              Icon(Icons.chevron_right, color: Colors.grey[400], size: 18),
-            ],
-          ),
-        ),
-      ),
+      onTap: onTap,
     );
   }
 }
@@ -1722,32 +1570,23 @@ class _TxnTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isIncome = t.type == 'income';
-    return Card(
+    return SoftPanel(
       margin: const EdgeInsets.only(bottom: 8),
-      elevation: 0,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
-        side: BorderSide(color: color.withValues(alpha: 0.2), width: 1),
-      ),
-      clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
           child: Row(
             children: [
-              Container(
-                padding: const EdgeInsets.all(7),
-                decoration: BoxDecoration(
-                  color: color.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(9),
-                ),
-                child: Icon(
-                  isIncome ? Icons.arrow_downward : Icons.arrow_upward,
+              if (OnlineStores.of(t) case final store?)
+                StoreLogo(store, size: 32)
+              else
+                BrandLogo(
+                  null,
+                  icon: isIncome ? Icons.arrow_downward : Icons.arrow_upward,
                   color: color,
-                  size: 16,
+                  size: 32,
                 ),
-              ),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -1763,19 +1602,21 @@ class _TxnTile extends StatelessWidget {
                     ),
                     Text(
                       DateFormat('dd MMM yyyy, hh:mm a').format(t.date),
-                      style: TextStyle(fontSize: 10, color: Colors.grey[500]),
+                      style: fadedText(context, size: 11),
                     ),
                     if (t.labels.isNotEmpty)
                       Text(
                         t.labels.join(' · '),
-                        style: TextStyle(fontSize: 10, color: Colors.grey[500]),
+                        style: fadedText(context, size: 11),
                       ),
                     if (t.notes != null && t.notes!.isNotEmpty)
                       Text(
                         t.notes!,
                         style: TextStyle(
                           fontSize: 10,
-                          color: Colors.grey[400],
+                          color: Theme.of(
+                            context,
+                          ).colorScheme.onSurface.withValues(alpha: 0.6),
                           fontStyle: FontStyle.italic,
                         ),
                         maxLines: 1,
@@ -1793,7 +1634,13 @@ class _TxnTile extends StatelessWidget {
                   fontSize: 14,
                 ),
               ),
-              Icon(Icons.chevron_right, size: 18, color: Colors.grey[400]),
+              Icon(
+                Icons.chevron_right,
+                size: 18,
+                color: Theme.of(
+                  context,
+                ).colorScheme.onSurface.withValues(alpha: 0.6),
+              ),
             ],
           ),
         ),

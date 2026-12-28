@@ -6,14 +6,29 @@ import '../../data/data_manager.dart';
 import '../../models/models.dart';
 import '../../services/transaction_balance_service.dart';
 import '../../theme/app_colors.dart';
-import '../../utils/online_orders.dart';
+import '../../utils/copy_item.dart';
+import '../../utils/transaction_filter.dart';
 import '../../utils/uncategorized.dart';
+import '../../utils/online_orders.dart';
+import '../../widgets/app_logo.dart';
+import '../../widgets/brand_logo.dart';
+import '../../widgets/online_store.dart';
+import '../../utils/logos.dart';
+import '../../widgets/details_sheet.dart';
+import '../../widgets/logo_image.dart';
+import '../../widgets/logo_picker.dart';
 import '../../widgets/needs_category_banner.dart';
 import '../../widgets/tag_picker.dart';
 import '../../widgets/period_navigator.dart';
+import '../../theme/app_customization.dart';
+import '../../widgets/transaction_filter_bar.dart';
 import '../../utils/form_validators.dart';
 import '../../widgets/empty_state.dart';
+import '../../widgets/glass_card.dart';
+import '../../widgets/soft_panel.dart';
 import '../../utils/money_format.dart';
+import '../../utils/save_once.dart';
+import 'transaction_details.dart';
 
 class TransactionsListScreen extends StatefulWidget {
   final List<Transaction> transactions;
@@ -35,14 +50,10 @@ class TransactionsListScreen extends StatefulWidget {
 
 class _TransactionsListScreenState extends State<TransactionsListScreen>
     with PeriodPage {
-  static const _filters = {
-    'all': ('All', Icons.all_inclusive),
-    'accounts': ('Accounts', Icons.account_balance_wallet),
-    'cards': ('Cards', Icons.credit_card),
-    'loans': ('Loans', Icons.account_balance),
-    'online': ('Online orders', Icons.shopping_bag_outlined),
-  };
-  String _selectedFilter = 'all';
+  @override
+  PeriodArea get periodArea => PeriodArea.transactions;
+
+  TransactionFilter _filter = const TransactionFilter();
   List<Account> _accounts = [];
   List<PaymentMethod> _paymentMethods = [];
   List<CreditCard> _creditCards = [];
@@ -137,35 +148,7 @@ class _TransactionsListScreenState extends State<TransactionsListScreen>
     final monthTransactions = widget.transactions
         .where((t) => period.contains(t.date))
         .toList();
-    var filtered = [...monthTransactions];
-
-    // Apply account type filter
-    if (_selectedFilter == 'cards') {
-      filtered = filtered
-          .where((t) => t.accountId?.startsWith('card_') ?? false)
-          .toList();
-    } else if (_selectedFilter == 'loans') {
-      filtered = filtered
-          .where((t) => t.accountId?.startsWith('loan_') ?? false)
-          .toList();
-    } else if (_selectedFilter == 'online') {
-      filtered = filtered.where((t) => OnlineStores.of(t) != null).toList();
-    } else if (_selectedFilter == 'accounts') {
-      filtered = filtered.where((t) {
-        final accountId = t.accountId;
-        return accountId != null &&
-            !accountId.startsWith('card_') &&
-            !accountId.startsWith('loan_');
-      }).toList();
-    }
-
-    final monthIncome = filtered
-        .where((t) => t.type == 'income')
-        .fold<double>(0, (sum, t) => sum + t.amount);
-    final monthExpense = filtered
-        .where((t) => t.type == 'expense')
-        .fold<double>(0, (sum, t) => sum + t.amount);
-    final monthBalance = monthIncome - monthExpense;
+    final filtered = monthTransactions.where(_filter.matches).toList();
 
     // Sort by date+time (newest first); fall back to createdAt for ties
     // (e.g. older records saved at midnight with no time component).
@@ -174,530 +157,211 @@ class _TransactionsListScreenState extends State<TransactionsListScreen>
       if (byDate != 0) return byDate;
       return b.createdAt.compareTo(a.createdAt);
     });
+    final days = <List<Transaction>>[];
+    for (final t in filtered) {
+      if (days.isEmpty || !DateUtils.isSameDay(days.last.first.date, t.date)) {
+        days.add([]);
+      }
+      days.last.add(t);
+    }
 
     return Column(
       children: [
         PeriodNavigator(
           selected: period,
           onChanged: setPeriod,
-          trailing: PopupMenuButton<String>(
-            tooltip: 'Filter transactions',
-            initialValue: _selectedFilter,
-            onSelected: (value) => setState(() => _selectedFilter = value),
-            icon: Badge(
-              isLabelVisible: _selectedFilter != 'all',
-              child: Icon(
-                Icons.filter_list,
-                color: Theme.of(context).colorScheme.primary,
-              ),
+          trailing: TransactionFilterButton(
+            currency: widget.currency,
+            filter: _filter,
+            transactions: monthTransactions,
+            onChanged: (f) => setState(() => _filter = f),
+          ),
+        ),
+        ActiveFilterChips(
+          filter: _filter,
+          onChanged: (f) => setState(() => _filter = f),
+        ),
+        Expanded(
+          child: ListView.builder(
+            // Room for the Add button below the last entry.
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
+            itemCount: days.isEmpty ? 2 : days.length + 1,
+            itemBuilder: (context, i) => i == 0
+                ? _summary(filtered)
+                : days.isEmpty
+                ? _empty()
+                : _day(days[i - 1]),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _empty() => Padding(
+    padding: const EdgeInsets.only(top: 24),
+    child: !_filter.isActive
+        ? EmptyState(
+            icon: Icons.receipt_long_outlined,
+            title: 'No transactions ${period.inWords}',
+            subtitle: 'Tap the + button to log one',
+          )
+        : EmptyState(
+            icon: Icons.filter_list_off,
+            title: 'Nothing matches this filter',
+            subtitle: 'Try another date or clear the filter',
+            actionLabel: 'Clear filter',
+            onAction: () => setState(() => _filter = const TransactionFilter()),
+          ),
+  );
+
+  static double _sum(Iterable<Transaction> list, String type) =>
+      list.where((t) => t.type == type).fold(0, (sum, t) => sum + t.amount);
+
+  Widget _summary(List<Transaction> shown) {
+    final income = _sum(shown, 'income'), expense = _sum(shown, 'expense');
+    return Column(
+      children: [
+        NeedsCategoryBanner(
+          count: widget.transactions.where(needsCategory).length,
+          currency: widget.currency,
+          margin: const EdgeInsets.only(bottom: 12),
+          onDone: widget.onChanged,
+        ),
+        GlassCard(
+          label: 'Balance',
+          count: '${shown.length} transaction${shown.length == 1 ? '' : 's'}',
+          amount: formatMoney(income - expense, widget.currency),
+          stats: [
+            (
+              'Income',
+              formatMoney(income, widget.currency),
+              AppColors.incomeDark,
             ),
-            itemBuilder: (_) => [
-              for (final f in _filters.entries)
-                PopupMenuItem(
-                  value: f.key,
-                  child: Row(
-                    children: [
-                      Icon(f.value.$2, size: 18),
-                      const SizedBox(width: 12),
-                      Text(f.value.$1),
-                    ],
-                  ),
+            (
+              'Expense',
+              formatMoney(expense, widget.currency),
+              AppColors.expenseDark,
+            ),
+          ],
+        ),
+        const SizedBox(height: 18),
+      ],
+    );
+  }
+
+  /// The transactions of one day, with what the day came to.
+  Widget _day(List<Transaction> list) {
+    final net = _sum(list, 'income') - _sum(list, 'expense');
+    final style = fadedText(
+      context,
+      size: 12.5,
+    ).copyWith(fontWeight: FontWeight.w700);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+          child: Row(
+            children: [
+              Expanded(child: Text(_dayName(list.first.date), style: style)),
+              if (net != 0 && list.length > 1)
+                Text(
+                  formatMoney(net, widget.currency, decimals: 0),
+                  style: style,
                 ),
             ],
           ),
         ),
-        if (_selectedFilter != 'all')
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: InputChip(
-                avatar: Icon(_filters[_selectedFilter]!.$2, size: 16),
-                label: Text('Only ${_filters[_selectedFilter]!.$1}'),
-                deleteButtonTooltipMessage: 'Clear filter',
-                onDeleted: () => setState(() => _selectedFilter = 'all'),
-              ),
-            ),
-          ),
-        NeedsCategoryBanner(
-          count: widget.transactions.where(needsCategory).length,
-          currency: widget.currency,
-          margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-          onDone: widget.onChanged,
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-          child: _buildMonthlySummary(
-            income: monthIncome,
-            expense: monthExpense,
-            balance: monthBalance,
-          ),
-        ),
-        Expanded(
-          child: filtered.isEmpty
-              ? Center(
-                  child: _selectedFilter == 'all'
-                      ? EmptyState(
-                          icon: Icons.receipt_long_outlined,
-                          title: 'No transactions ${period.inWords}',
-                          subtitle: 'Tap the + button to log one',
-                        )
-                      : EmptyState(
-                          icon: Icons.filter_list_off,
-                          title: 'Nothing matches this filter',
-                          subtitle: 'Try another date or clear the filter',
-                          actionLabel: 'Clear filter',
-                          onAction: () =>
-                              setState(() => _selectedFilter = 'all'),
-                        ),
-                )
-              : ListView.builder(
-                  // Room for the Add button below the last entry.
-                  padding: const EdgeInsets.only(bottom: 96),
-                  itemCount: filtered.length,
-                  itemBuilder: (context, i) {
-                    final t = filtered[i];
-                    // A category can be deleted or renamed after it was used;
-                    // show a neutral icon then, not another category's.
-                    final cat =
-                        widget.categories
-                            .where((c) => c.name == t.category)
-                            .firstOrNull ??
-                        Category(
-                          id: '0',
-                          name: t.category,
-                          icon: 'Category',
-                          color: '#607D8B',
-                        );
-                    // Check if accountId is a credit card or loan
-                    final isCreditCard =
-                        t.accountId?.startsWith('card_') ?? false;
-                    final isLoan = t.accountId?.startsWith('loan_') ?? false;
-                    final account =
-                        !isCreditCard && !isLoan && t.accountId != null
-                        ? _accounts.firstWhere(
-                            (a) => a.id == t.accountId,
-                            orElse: () => Account(
-                              id: '',
-                              name: 'Unknown',
-                              type: 'cash',
-                              balance: 0,
-                            ),
-                          )
-                        : null;
-                    final method = t.paymentMethodId != null
-                        ? _paymentMethods.firstWhere(
-                            (m) => m.id == t.paymentMethodId,
-                            orElse: () => PaymentMethod(
-                              id: '',
-                              name: 'Payment',
-                              type: 'cash',
-                            ),
-                          )
-                        : null;
-                    final startsDay =
-                        i == 0 ||
-                        !DateUtils.isSameDay(filtered[i - 1].date, t.date);
-                    final tile = Card(
-                      margin: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 4,
-                      ),
-                      elevation: 0,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
-                        side: BorderSide(
-                          color: Theme.of(
-                            context,
-                          ).colorScheme.outline.withValues(alpha: 0.1),
-                        ),
-                      ),
-                      child: ListTile(
-                        leading: Container(
-                          padding: const EdgeInsets.all(8),
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              colors: [
-                                cat.colorData.withValues(alpha: 0.2),
-                                cat.colorData.withValues(alpha: 0.1),
-                              ],
-                            ),
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: Icon(
-                            cat.iconData,
-                            color: cat.colorData,
-                            size: 20,
-                          ),
-                        ),
-                        title: Text(
-                          t.title,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        subtitle: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(DateFormat('hh:mm a').format(t.date)),
-                            if (account != null)
-                              _sourceRow(
-                                account.icon,
-                                account.color,
-                                account.name,
-                              ),
-                            if (isCreditCard)
-                              _sourceRow(
-                                Icons.credit_card,
-                                const Color(0xFF9C27B0),
-                                _creditCards
-                                        .where(
-                                          (c) => 'card_${c.id}' == t.accountId,
-                                        )
-                                        .firstOrNull
-                                        ?.name ??
-                                    'Credit card',
-                              ),
-                            if (isLoan)
-                              _sourceRow(
-                                Icons.account_balance,
-                                const Color(0xFFFF9800),
-                                _loans
-                                        .where(
-                                          (l) => 'loan_${l.id}' == t.accountId,
-                                        )
-                                        .firstOrNull
-                                        ?.name ??
-                                    'Loan',
-                              ),
-                            if (t.type == 'transfer' && t.toAccountId != null)
-                              Builder(
-                                builder: (context) {
-                                  final toAccount = _accounts.firstWhere(
-                                    (a) => a.id == t.toAccountId,
-                                    orElse: () => Account(
-                                      id: '',
-                                      name:
-                                          _creditCards
-                                              .where(
-                                                (c) =>
-                                                    'card_${c.id}' ==
-                                                    t.toAccountId,
-                                              )
-                                              .firstOrNull
-                                              ?.name ??
-                                          _loans
-                                              .where(
-                                                (l) =>
-                                                    'loan_${l.id}' ==
-                                                    t.toAccountId,
-                                              )
-                                              .firstOrNull
-                                              ?.name ??
-                                          'Unknown',
-                                      type: 'cash',
-                                      balance: 0,
-                                    ),
-                                  );
-                                  return Row(
-                                    children: [
-                                      const Icon(
-                                        Icons.arrow_forward,
-                                        size: 14,
-                                        color: Color(0xFF3B82F6),
-                                      ),
-                                      const SizedBox(width: 4),
-                                      Icon(
-                                        toAccount.icon,
-                                        size: 14,
-                                        color: toAccount.color,
-                                      ),
-                                      const SizedBox(width: 4),
-                                      Flexible(
-                                        child: Text(
-                                          toAccount.name,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: 12,
-                                            color: toAccount.color,
-                                            fontWeight: FontWeight.w500,
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  );
-                                },
-                              ),
-                            if (method != null)
-                              Row(
-                                children: [
-                                  Icon(
-                                    method.icon,
-                                    size: 14,
-                                    color: method.color,
-                                  ),
-                                  const SizedBox(width: 4),
-                                  Flexible(
-                                    child: Text(
-                                      method.name,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        color: method.color,
-                                        fontWeight: FontWeight.w500,
-                                      ),
-                                    ),
-                                  ),
-                                  if (method.type == 'upi' &&
-                                      method.upiId != null)
-                                    Flexible(
-                                      child: Text(
-                                        ' (${method.upiId})',
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: 10,
-                                          color: Theme.of(context)
-                                              .colorScheme
-                                              .onSurface
-                                              .withValues(alpha: 0.6),
-                                        ),
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            if (t.tags.isNotEmpty)
-                              Padding(
-                                padding: const EdgeInsets.only(top: 4),
-                                child: Wrap(
-                                  spacing: 4,
-                                  runSpacing: 4,
-                                  children: t.tags.map((name) {
-                                    final tagCat = widget.categories.firstWhere(
-                                      (c) => c.name == name,
-                                      orElse: () => cat,
-                                    );
-                                    return Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 6,
-                                        vertical: 2,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: tagCat.colorData.withValues(
-                                          alpha: 0.1,
-                                        ),
-                                        borderRadius: BorderRadius.circular(4),
-                                        border: Border.all(
-                                          color: tagCat.colorData.withValues(
-                                            alpha: 0.3,
-                                          ),
-                                        ),
-                                      ),
-                                      child: Text(
-                                        name,
-                                        style: TextStyle(
-                                          fontSize: 10,
-                                          fontWeight: FontWeight.w500,
-                                          color: tagCat.colorData,
-                                        ),
-                                      ),
-                                    );
-                                  }).toList(),
-                                ),
-                              ),
-                          ],
-                        ),
-                        trailing: t.type == 'transfer'
-                            ? Text(
-                                formatMoney(t.amount, widget.currency),
-                                style: TextStyle(
-                                  color: Theme.of(context).colorScheme.primary,
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 16,
-                                ),
-                              )
-                            : Text(
-                                '${t.type == 'expense' ? '-' : '+'}${formatMoney(t.amount, widget.currency)}',
-                                style: TextStyle(
-                                  color: t.type == 'expense'
-                                      ? AppColors.expense(context)
-                                      : (isCreditCard && t.type == 'income')
-                                      ? const Color(
-                                          0xFF9C27B0,
-                                        ) // Purple for card payments
-                                      : (isLoan && t.type == 'income')
-                                      ? const Color(
-                                          0xFFFF9800,
-                                        ) // Orange for loan payments
-                                      : AppColors.income(
-                                          context,
-                                        ), // Green for regular income
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 16,
-                                ),
-                              ),
-                        onTap: () async {
-                          await Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (context) => EditTransactionScreen(
-                                transaction: t,
-                                categories: widget.categories,
-                                currency: widget.currency,
-                              ),
-                            ),
-                          );
-                          widget.onChanged();
-                        },
-                      ),
-                    );
-                    if (!startsDay) return tile;
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [_dayHeader(t.date), tile],
-                    );
-                  },
-                ),
+        SoftPanel(
+          margin: const EdgeInsets.only(bottom: 18),
+          child: Column(children: [for (final t in list) _row(t)]),
         ),
       ],
     );
   }
 
-  Widget _dayHeader(DateTime date) {
+  Widget _row(Transaction t) {
+    // A category can be deleted or renamed after it was used; show a neutral
+    // icon then, not another category's.
+    final category =
+        widget.categories.where((c) => c.name == t.category).firstOrNull ??
+        Category(id: '0', name: t.category, icon: 'Category', color: '#607D8B');
+    final sources = MoneySources(
+      accounts: _accounts,
+      cards: _creditCards,
+      loans: _loans,
+      methods: _paymentMethods,
+    );
+    return TransactionRow(
+      transaction: t,
+      category: category,
+      sources: sources,
+      currency: widget.currency,
+      onTap: () async {
+        final changed = await openTransaction(
+          context,
+          t,
+          category: category,
+          categories: widget.categories,
+          sources: sources,
+          currency: widget.currency,
+        );
+        if (changed) widget.onChanged();
+      },
+    );
+  }
+
+  static String _dayName(DateTime date) {
     final today = DateUtils.dateOnly(DateTime.now());
     final day = DateUtils.dateOnly(date);
-    final label = day == today
+    return day == today
         ? 'Today'
         : day == DateTime(today.year, today.month, today.day - 1)
         ? 'Yesterday'
         : DateFormat('EEE, d MMM').format(date);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
-      child: Text(
-        label,
-        style: TextStyle(
-          fontSize: 12,
-          fontWeight: FontWeight.w700,
-          color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6),
-        ),
-      ),
-    );
   }
+}
 
-  /// Which account, card or loan the money moved through.
-  Widget _sourceRow(IconData icon, Color color, String name) => Row(
+DropdownMenuItem<String> _paymentMethodItem(
+  PaymentMethod m,
+  List<Account> accounts,
+  List<CreditCard> cards,
+) => DropdownMenuItem(
+  value: m.id,
+  child: Row(
     children: [
-      Icon(icon, size: 14, color: color),
-      const SizedBox(width: 4),
-      Flexible(
-        child: Text(
-          name,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w500,
-            color: Theme.of(
-              context,
-            ).colorScheme.onSurface.withValues(alpha: 0.7),
-          ),
-        ),
+      BrandLogo.small(
+        Brands.ofMethod(m, accounts: accounts, cards: cards),
+        icon: m.icon,
+        color: m.color,
       ),
+      const SizedBox(width: 8),
+      Expanded(child: Text(m.name, overflow: TextOverflow.ellipsis)),
     ],
-  );
+  ),
+);
 
-  Widget _buildMonthlySummary({
-    required double income,
-    required double expense,
-    required double balance,
-  }) {
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surface,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: Theme.of(context).colorScheme.outline.withValues(alpha: 0.15),
-        ),
-      ),
+/// A card in the account lists, with what can still be spent on it.
+DropdownMenuItem<String> _creditCardItem(CreditCard card, String currency) =>
+    DropdownMenuItem(
+      value: 'card_${card.id}',
       child: Row(
         children: [
-          Expanded(
-            child: _buildSummaryTile(
-              label: 'Income',
-              amount: income,
-              color: AppColors.income(context),
-              icon: Icons.south_west,
-            ),
+          BrandLogo.small(
+            Brands.ofCard(card),
+            icon: Icons.credit_card,
+            color: const Color(0xFF9C27B0),
           ),
           const SizedBox(width: 8),
-          Expanded(
-            child: _buildSummaryTile(
-              label: 'Expense',
-              amount: expense,
-              color: AppColors.expense(context),
-              icon: Icons.north_east,
-            ),
-          ),
+          Expanded(child: Text(card.name, overflow: TextOverflow.ellipsis)),
           const SizedBox(width: 8),
-          Expanded(
-            child: _buildSummaryTile(
-              label: 'Balance',
-              amount: balance,
-              color: balance >= 0
-                  ? Theme.of(context).colorScheme.primary
-                  : AppColors.expense(context),
-              icon: Icons.account_balance_wallet,
-            ),
+          Text(
+            '${formatMoney(card.availableLimit, currency, decimals: 0)} left',
+            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
           ),
         ],
       ),
     );
-  }
-
-  Widget _buildSummaryTile({
-    required String label,
-    required double amount,
-    required Color color,
-    required IconData icon,
-  }) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Row(
-          children: [
-            Icon(icon, size: 14, color: color),
-            const SizedBox(width: 4),
-            Flexible(
-              child: Text(
-                label,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 12,
-                  color: Theme.of(
-                    context,
-                  ).colorScheme.onSurface.withValues(alpha: 0.6),
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 6),
-        FittedBox(
-          fit: BoxFit.scaleDown,
-          alignment: Alignment.centerLeft,
-          child: Text(
-            formatMoney(amount, widget.currency),
-            style: TextStyle(
-              color: color,
-              fontSize: 16,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-}
 
 class AddTransactionScreen extends StatefulWidget {
   final List<Category> categories;
@@ -707,19 +371,24 @@ class AddTransactionScreen extends StatefulWidget {
   /// [categoryHint] if there is one. Both can be changed in the form.
   final String? initialTitle, categoryHint;
 
+  /// Fills the form in from this one, dated today.
+  final Transaction? copyFrom;
+
   const AddTransactionScreen({
     super.key,
     required this.categories,
     required this.currency,
     this.initialTitle,
     this.categoryHint,
+    this.copyFrom,
   });
 
   @override
   State<AddTransactionScreen> createState() => _AddTransactionScreenState();
 }
 
-class _AddTransactionScreenState extends State<AddTransactionScreen> {
+class _AddTransactionScreenState extends State<AddTransactionScreen>
+    with SaveOnce {
   final _formKey = GlobalKey<FormState>();
   final _titleCtrl = TextEditingController();
   final _amountCtrl = TextEditingController();
@@ -734,6 +403,9 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
   List<Account> _accounts = [];
   String? _selectedAccountId;
   String? _toAccountId; // For transfers
+
+  /// On top of the EMI, when this pays a loan.
+  late bool _extraPayment = widget.copyFrom?.extraPayment ?? false;
   List<PaymentMethod> _paymentMethods = [];
   String? _selectedPaymentMethodId;
   List<CreditCard> _creditCards = [];
@@ -750,14 +422,19 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
     _categories = List<Category>.from(widget.categories);
     _updateCategoryForType();
     _titleCtrl.text = widget.initialTitle ?? '';
-    final hint = widget.categoryHint;
-    if (hint != null) {
-      _category =
-          _getUniqueCategories(_type)
-              .where((c) => c.name.toLowerCase().contains(hint))
-              .firstOrNull
-              ?.name ??
-          _category;
+    if (widget.categoryHint case final hint?) _useCategoryLike(hint);
+    final from = widget.copyFrom;
+    if (from != null) {
+      _type = from.type;
+      _titleCtrl.text = from.description;
+      _amountCtrl.text = editableNumber(from.amount);
+      _notesCtrl.text = from.notes ?? '';
+      if (from.type != 'transfer') _category = from.category;
+      _categoryChosen = true;
+      _additionalCategories = from.tags;
+      _selectedAccountId = from.accountId;
+      _toAccountId = from.toAccountId;
+      _selectedPaymentMethodId = from.paymentMethodId;
     }
     _loadData();
     _setupRealtimeListeners();
@@ -779,7 +456,9 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
         if (mounted) {
           setState(() {
             _accounts = accounts;
-            if (_selectedAccountId == null && accounts.isNotEmpty) {
+            if (widget.copyFrom == null &&
+                _selectedAccountId == null &&
+                accounts.isNotEmpty) {
               _selectedAccountId = accounts.first.id;
             }
           });
@@ -793,7 +472,9 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
         if (mounted) {
           setState(() {
             _paymentMethods = methods;
-            if (_selectedPaymentMethodId == null && methods.isNotEmpty) {
+            if (widget.copyFrom == null &&
+                _selectedPaymentMethodId == null &&
+                methods.isNotEmpty) {
               _selectedPaymentMethodId = methods.first.id;
             }
           });
@@ -815,7 +496,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
 
   void _updateCategoryForType() {
     final filteredCategories = _categories
-        .where((c) => c.type == _type)
+        .where((c) => c.isFor(_type))
         .toList();
     if (filteredCategories.isNotEmpty) {
       _category = filteredCategories.first.name;
@@ -823,6 +504,25 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
       _category = _categories.isNotEmpty ? _categories.first.name : 'Other';
     }
     _pruneAdditionalCategories();
+  }
+
+  /// Whether the user chose the category, which a store then leaves alone.
+  bool _categoryChosen = false;
+
+  void _useCategoryLike(String hint) {
+    _category =
+        _getUniqueCategories(
+          _type,
+        ).where((c) => c.name.toLowerCase().contains(hint)).firstOrNull?.name ??
+        _category;
+  }
+
+  void _useCategoryOf(OnlineStore store) {
+    if (_categoryChosen) return;
+    setState(() {
+      _useCategoryLike(store.kind.categoryHint);
+      _pruneAdditionalCategories();
+    });
   }
 
   // A tag with the category's own name would say nothing.
@@ -835,7 +535,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
   List<Category> _getUniqueCategories(String type) {
     final seen = <String>{};
     return _categories
-        .where((c) => c.type == type)
+        .where((c) => c.isFor(type))
         .where((c) => seen.add(c.name))
         .toList();
   }
@@ -868,7 +568,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
       context,
       type: _type,
       existingNames: _categories
-          .where((c) => c.type == _type)
+          .where((c) => c.isFor(_type))
           .map((c) => c.name)
           .toList(),
     );
@@ -881,17 +581,43 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
     });
   }
 
+  /// The page this was opened from may have an older list.
+  void _useCategories(List<Category> latest) {
+    if (latest.isEmpty) return;
+    _categories = latest;
+    if (!_categoryChosen && _categoryValueForType(_type) == null) {
+      _updateCategoryForType();
+    }
+  }
+
   Future<void> _loadData() async {
     final accounts = await DataManager.getAccounts();
     final methods = await DataManager.getPaymentMethods();
     final cards = await DataManager.getCreditCards();
     final loans = await DataManager.getLoans();
+    final categories = await DataManager.getCategories();
     if (mounted) {
       setState(() {
+        _useCategories(categories);
         _accounts = accounts;
         _paymentMethods = methods;
         _creditCards = cards;
         _loans = loans;
+        if (widget.copyFrom != null) {
+          // What it used may have been deleted, or be a closed loan.
+          final usable = {
+            for (final a in accounts) a.id,
+            for (final c in cards) 'card_${c.id}',
+            for (final l in loans)
+              if (l.isActive) 'loan_${l.id}',
+          };
+          if (!usable.contains(_selectedAccountId)) _selectedAccountId = null;
+          if (!usable.contains(_toAccountId)) _toAccountId = null;
+          if (!methods.any((m) => m.id == _selectedPaymentMethodId)) {
+            _selectedPaymentMethodId = null;
+          }
+          return;
+        }
         if (accounts.isNotEmpty) {
           _selectedAccountId = accounts.first.id;
         }
@@ -899,6 +625,27 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
           _selectedPaymentMethodId = methods.first.id;
         }
       });
+    }
+  }
+
+  /// The loan this pays, if any.
+  Loan? get _paidLoan {
+    final id = Transaction.loanPaidBy(_type, _selectedAccountId, _toAccountId);
+    return _loans.where((l) => 'loan_${l.id}' == id).firstOrNull;
+  }
+
+  String _suggestedTitle = '', _suggestedAmount = '';
+
+  /// Fills in the EMI of the loan chosen, where nothing else was typed.
+  void _suggestEmi() {
+    final loan = _paidLoan;
+    if (loan == null) return;
+    if (_titleCtrl.text.isEmpty || _titleCtrl.text == _suggestedTitle) {
+      _titleCtrl.text = _suggestedTitle = '${loan.name} EMI';
+    }
+    if (loan.emiAmount > 0 &&
+        (_amountCtrl.text.isEmpty || _amountCtrl.text == _suggestedAmount)) {
+      _amountCtrl.text = _suggestedAmount = editableNumber(loan.emiAmount);
     }
   }
 
@@ -911,7 +658,9 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Add Transaction'),
+        title: LogoTitle(
+          widget.copyFrom == null ? 'Add Transaction' : 'Copy Transaction',
+        ),
         elevation: 0,
         flexibleSpace: Container(
           decoration: BoxDecoration(gradient: HeaderColors.gradientOf(context)),
@@ -942,13 +691,21 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
               },
             ),
             const SizedBox(height: 16),
+            if (_type != 'transfer') ...[
+              OnlineOrderField(
+                title: _titleCtrl,
+                notes: _notesCtrl,
+                onPicked: _useCategoryOf,
+              ),
+              const SizedBox(height: 16),
+            ],
             TextFormField(
               controller: _titleCtrl,
               decoration: const InputDecoration(
                 labelText: 'Title',
                 border: OutlineInputBorder(),
               ),
-              validator: (v) => v?.isEmpty ?? true ? 'Required' : null,
+              validator: (v) => v?.trim().isEmpty ?? true ? 'Required' : null,
             ),
             const SizedBox(height: 16),
             TextFormField(
@@ -982,7 +739,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                       value: c.name,
                       child: Row(
                         children: [
-                          Icon(c.iconData, size: 20, color: c.colorData),
+                          CategoryLogo.small(c, size: 24),
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
@@ -1021,6 +778,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                     return;
                   }
                   setState(() {
+                    _categoryChosen = true;
                     _category = v!;
                     _pruneAdditionalCategories();
                   });
@@ -1070,7 +828,11 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                     value: a.id,
                     child: Row(
                       children: [
-                        Icon(a.icon, size: 20, color: a.color),
+                        BrandLogo.small(
+                          Brands.ofAccount(a),
+                          icon: a.icon,
+                          color: a.color,
+                        ),
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
@@ -1084,44 +846,19 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                     ),
                   );
                 }),
-                // Add credit cards (active only)
-                ..._creditCards
-                    .where(
-                      (card) =>
-                          card.outstanding < card.creditLimit ||
-                          'card_${card.id}' == _selectedAccountId,
-                    )
-                    .map((card) {
-                      return DropdownMenuItem(
-                        value: 'card_${card.id}',
-                        child: Row(
-                          children: [
-                            const Icon(
-                              Icons.credit_card,
-                              size: 20,
-                              color: Color(0xFF9C27B0),
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                card.name,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                          ],
-                        ),
-                      );
-                    }),
+                // Credit cards, also when used up: a refund can still come in
+                for (final card in _creditCards)
+                  _creditCardItem(card, widget.currency),
                 // Add loans (active only)
                 ..._loans.where((loan) => loan.status == 'active').map((loan) {
                   return DropdownMenuItem(
                     value: 'loan_${loan.id}',
                     child: Row(
                       children: [
-                        const Icon(
-                          Icons.account_balance,
-                          size: 20,
-                          color: Color(0xFFFF9800),
+                        BrandLogo.small(
+                          Brands.ofLoan(loan),
+                          icon: Icons.account_balance,
+                          color: const Color(0xFFFF9800),
                         ),
                         const SizedBox(width: 8),
                         Expanded(
@@ -1135,7 +872,10 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                   );
                 }),
               ],
-              onChanged: (v) => setState(() => _selectedAccountId = v),
+              onChanged: (v) => setState(() {
+                _selectedAccountId = v;
+                _suggestEmi();
+              }),
               validator: (v) => v == null
                   ? _type == 'transfer'
                         ? 'Please select source account'
@@ -1185,7 +925,11 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                       value: a.id,
                       child: Row(
                         children: [
-                          Icon(a.icon, size: 20, color: a.color),
+                          BrandLogo.small(
+                            Brands.ofAccount(a),
+                            icon: a.icon,
+                            color: a.color,
+                          ),
                           const SizedBox(width: 8),
                           Expanded(
                             child: Column(
@@ -1216,27 +960,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                   // Transferring to a card pays its bill
                   ..._creditCards
                       .where((c) => 'card_${c.id}' != _selectedAccountId)
-                      .map(
-                        (card) => DropdownMenuItem(
-                          value: 'card_${card.id}',
-                          child: Row(
-                            children: [
-                              const Icon(
-                                Icons.credit_card,
-                                size: 20,
-                                color: Color(0xFF9C27B0),
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  card.name,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
+                      .map((card) => _creditCardItem(card, widget.currency)),
                   // Add loans (active only)
                   ..._loans.where((loan) => loan.status == 'active').map((
                     loan,
@@ -1245,10 +969,10 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                       value: 'loan_${loan.id}',
                       child: Row(
                         children: [
-                          const Icon(
-                            Icons.account_balance,
-                            size: 20,
-                            color: Color(0xFFFF9800),
+                          BrandLogo.small(
+                            Brands.ofLoan(loan),
+                            icon: Icons.account_balance,
+                            color: const Color(0xFFFF9800),
                           ),
                           const SizedBox(width: 8),
                           Expanded(
@@ -1262,14 +986,25 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                     );
                   }),
                 ],
-                onChanged: (v) => setState(() => _toAccountId = v),
+                onChanged: (v) => setState(() {
+                  _toAccountId = v;
+                  _suggestEmi();
+                }),
                 validator: (v) => _type == 'transfer' && v == null
                     ? 'Please select where the money goes'
                     : null,
               ),
             if (_type == 'transfer') const SizedBox(height: 16),
+            if (_paidLoan != null) ...[
+              _LoanPaymentOption(
+                extra: _extraPayment,
+                onChanged: (v) => setState(() => _extraPayment = v),
+              ),
+              const SizedBox(height: 16),
+            ],
             if (_type != 'transfer')
               DropdownButtonFormField<String?>(
+                isExpanded: true,
                 initialValue:
                     _paymentMethods.any((m) => m.id == _selectedPaymentMethodId)
                     ? _selectedPaymentMethodId
@@ -1279,11 +1014,10 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                   border: OutlineInputBorder(),
                   prefixIcon: Icon(Icons.payment),
                 ),
-                items: _paymentMethods
-                    .map(
-                      (m) => DropdownMenuItem(value: m.id, child: Text(m.name)),
-                    )
-                    .toList(),
+                items: [
+                  for (final m in _paymentMethods)
+                    _paymentMethodItem(m, _accounts, _creditCards),
+                ],
                 onChanged: (v) => setState(() {
                   _selectedPaymentMethodId = v;
                   // Paying with a credit card is spending from that card.
@@ -1316,7 +1050,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
           child: SizedBox(
             width: double.infinity,
             child: ElevatedButton(
-              onPressed: _save,
+              onPressed: () => saveOnce(_save),
               style: ElevatedButton.styleFrom(
                 padding: const EdgeInsets.all(16),
                 shape: RoundedRectangleBorder(
@@ -1334,6 +1068,9 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
       ),
     );
   }
+
+  /// The same when saving is tried again, so it can't be added twice.
+  final _id = DateTime.now().millisecondsSinceEpoch.toString();
 
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) {
@@ -1362,7 +1099,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
     }
 
     final transaction = Transaction(
-      id: DateTime.now().millisecondsSinceEpoch.toString(),
+      id: _id,
       description: _titleCtrl.text,
       amount: amount,
       category: _type == 'transfer'
@@ -1376,13 +1113,28 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
       paymentMethodId: _type != 'transfer' ? _selectedPaymentMethodId : null,
       toAccountId: _type == 'transfer' ? _toAccountId : null,
       additionalCategories: _type == 'transfer' ? null : _additionalCategories,
+      extraPayment: _paidLoan != null && _extraPayment,
     );
+
+    if (widget.copyFrom != null &&
+        (await DataManager.getTransactions()).any(
+          (t) => transactionKey(t) == transactionKey(transaction),
+        )) {
+      if (mounted) {
+        showSameItem(
+          context,
+          transaction.description,
+          'date, amount, notes or anything else',
+        );
+      }
+      return;
+    }
 
     await DataManager.saveTransaction(transaction);
 
     await TransactionBalanceService.update(added: [transaction]);
 
-    if (mounted) Navigator.pop(context);
+    if (mounted) Navigator.pop(context, true);
   }
 }
 
@@ -1402,7 +1154,8 @@ class EditTransactionScreen extends StatefulWidget {
   State<EditTransactionScreen> createState() => _EditTransactionScreenState();
 }
 
-class _EditTransactionScreenState extends State<EditTransactionScreen> {
+class _EditTransactionScreenState extends State<EditTransactionScreen>
+    with SaveOnce {
   final _formKey = GlobalKey<FormState>();
   late TextEditingController _titleCtrl;
   late TextEditingController _amountCtrl;
@@ -1417,6 +1170,9 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
   List<Account> _accounts = [];
   String? _selectedAccountId;
   String? _toAccountId; // For transfers
+
+  /// On top of the EMI, when this pays a loan.
+  late bool _extraPayment = widget.transaction.extraPayment;
   List<PaymentMethod> _paymentMethods = [];
   String? _selectedPaymentMethodId;
   List<CreditCard> _creditCards = [];
@@ -1511,7 +1267,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
       return;
     }
     final filteredCategories = _categories
-        .where((c) => c.type == _type)
+        .where((c) => c.isFor(_type))
         .toList();
     if (filteredCategories.isNotEmpty) {
       // Check if current category matches the type
@@ -1522,7 +1278,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                 _normalizedCategoryName(_category),
           )
           .firstOrNull;
-      if (currentCategory == null || currentCategory.type != _type) {
+      if (currentCategory == null || !currentCategory.isFor(_type)) {
         _category = filteredCategories.first.name;
       }
     }
@@ -1539,7 +1295,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
   List<Category> _getUniqueCategories(String type) {
     final seen = <String>{};
     return _categories
-        .where((c) => c.type == type)
+        .where((c) => c.isFor(type))
         .where((c) => seen.add(c.name))
         .toList();
   }
@@ -1572,7 +1328,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
       context,
       type: _type,
       existingNames: _categories
-          .where((c) => c.type == _type)
+          .where((c) => c.isFor(_type))
           .map((c) => c.name)
           .toList(),
     );
@@ -1585,21 +1341,41 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
     });
   }
 
+  /// The page this was opened from may have an older list.
+  void _useCategories(List<Category> latest) {
+    if (latest.isNotEmpty) _categories = latest;
+  }
+
   Future<void> _loadData() async {
     final results = await Future.wait([
       DataManager.getAccounts(),
       DataManager.getPaymentMethods(),
       DataManager.getCreditCards(),
       DataManager.getLoans(),
+      DataManager.getCategories(),
     ]);
     if (mounted) {
       setState(() {
+        _useCategories(results[4] as List<Category>);
         _accounts = results[0] as List<Account>;
         _paymentMethods = results[1] as List<PaymentMethod>;
         _creditCards = results[2] as List<CreditCard>;
         _loans = results[3] as List<Loan>;
       });
     }
+  }
+
+  /// The loan this pays, if any. Not for an old expense that never counted.
+  Loan? get _paidLoan {
+    final id = Transaction.loanPaidBy(_type, _selectedAccountId, _toAccountId);
+    if (id == widget.transaction.paidLoanId &&
+        !TransactionBalanceService.countsTowardsLoan(
+          widget.transaction,
+          _loans,
+        )) {
+      return null;
+    }
+    return _loans.where((l) => 'loan_${l.id}' == id).firstOrNull;
   }
 
   Widget _buildDateTimeRow() => _DateTimePickerRow(
@@ -1611,13 +1387,28 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Edit Transaction'),
+        title: const LogoTitle('Edit Transaction'),
         elevation: 0,
         flexibleSpace: Container(
           decoration: BoxDecoration(gradient: HeaderColors.gradientOf(context)),
         ),
         actions: [
-          IconButton(icon: const Icon(Icons.delete), onPressed: _delete),
+          CopyButton(
+            onPressed: () => saveOnce(
+              () => openCopy(
+                context,
+                AddTransactionScreen(
+                  categories: _categories,
+                  currency: widget.currency,
+                  copyFrom: widget.transaction,
+                ),
+              ),
+            ),
+          ),
+          IconButton(
+            icon: const Icon(Icons.delete),
+            onPressed: () => saveOnce(_delete),
+          ),
         ],
       ),
       body: Form(
@@ -1645,13 +1436,17 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
               },
             ),
             const SizedBox(height: 16),
+            if (_type != 'transfer') ...[
+              OnlineOrderField(title: _titleCtrl, notes: _notesCtrl),
+              const SizedBox(height: 16),
+            ],
             TextFormField(
               controller: _titleCtrl,
               decoration: const InputDecoration(
                 labelText: 'Title',
                 border: OutlineInputBorder(),
               ),
-              validator: (v) => v?.isEmpty ?? true ? 'Required' : null,
+              validator: (v) => v?.trim().isEmpty ?? true ? 'Required' : null,
             ),
             const SizedBox(height: 16),
             TextFormField(
@@ -1686,7 +1481,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                       value: c.name,
                       child: Row(
                         children: [
-                          Icon(c.iconData, size: 20, color: c.colorData),
+                          CategoryLogo.small(c, size: 24),
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
@@ -1772,7 +1567,11 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                     value: a.id,
                     child: Row(
                       children: [
-                        Icon(a.icon, size: 20, color: a.color),
+                        BrandLogo.small(
+                          Brands.ofAccount(a),
+                          icon: a.icon,
+                          color: a.color,
+                        ),
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
@@ -1786,44 +1585,19 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                     ),
                   );
                 }),
-                // Add credit cards (active only)
-                ..._creditCards
-                    .where(
-                      (card) =>
-                          card.outstanding < card.creditLimit ||
-                          'card_${card.id}' == _selectedAccountId,
-                    )
-                    .map((card) {
-                      return DropdownMenuItem(
-                        value: 'card_${card.id}',
-                        child: Row(
-                          children: [
-                            const Icon(
-                              Icons.credit_card,
-                              size: 20,
-                              color: Color(0xFF9C27B0),
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                card.name,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                          ],
-                        ),
-                      );
-                    }),
+                // Credit cards, also when used up: a refund can still come in
+                for (final card in _creditCards)
+                  _creditCardItem(card, widget.currency),
                 // Add loans (active only)
                 ..._loans.where((loan) => loan.status == 'active').map((loan) {
                   return DropdownMenuItem(
                     value: 'loan_${loan.id}',
                     child: Row(
                       children: [
-                        const Icon(
-                          Icons.account_balance,
-                          size: 20,
-                          color: Color(0xFFFF9800),
+                        BrandLogo.small(
+                          Brands.ofLoan(loan),
+                          icon: Icons.account_balance,
+                          color: const Color(0xFFFF9800),
                         ),
                         const SizedBox(width: 8),
                         Expanded(
@@ -1892,7 +1666,11 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                       value: a.id,
                       child: Row(
                         children: [
-                          Icon(a.icon, size: 20, color: a.color),
+                          BrandLogo.small(
+                            Brands.ofAccount(a),
+                            icon: a.icon,
+                            color: a.color,
+                          ),
                           const SizedBox(width: 8),
                           Expanded(
                             child: Column(
@@ -1923,27 +1701,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                   // Transferring to a card pays its bill
                   ..._creditCards
                       .where((c) => 'card_${c.id}' != _selectedAccountId)
-                      .map(
-                        (card) => DropdownMenuItem(
-                          value: 'card_${card.id}',
-                          child: Row(
-                            children: [
-                              const Icon(
-                                Icons.credit_card,
-                                size: 20,
-                                color: Color(0xFF9C27B0),
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  card.name,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
+                      .map((card) => _creditCardItem(card, widget.currency)),
                   // Add loans (active only)
                   ..._loans.where((loan) => loan.status == 'active').map((
                     loan,
@@ -1952,10 +1710,10 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                       value: 'loan_${loan.id}',
                       child: Row(
                         children: [
-                          const Icon(
-                            Icons.account_balance,
-                            size: 20,
-                            color: Color(0xFFFF9800),
+                          BrandLogo.small(
+                            Brands.ofLoan(loan),
+                            icon: Icons.account_balance,
+                            color: const Color(0xFFFF9800),
                           ),
                           const SizedBox(width: 8),
                           Expanded(
@@ -1975,8 +1733,16 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                     : null,
               ),
             if (_type == 'transfer') const SizedBox(height: 16),
+            if (_paidLoan != null) ...[
+              _LoanPaymentOption(
+                extra: _extraPayment,
+                onChanged: (v) => setState(() => _extraPayment = v),
+              ),
+              const SizedBox(height: 16),
+            ],
             if (_type != 'transfer')
               DropdownButtonFormField<String?>(
+                isExpanded: true,
                 initialValue:
                     _paymentMethods.any((m) => m.id == _selectedPaymentMethodId)
                     ? _selectedPaymentMethodId
@@ -1986,14 +1752,10 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
                   border: OutlineInputBorder(),
                   prefixIcon: Icon(Icons.payment),
                 ),
-                items: _paymentMethods
-                    .map(
-                      (m) => DropdownMenuItem(
-                        value: m.id,
-                        child: Text(m.name, overflow: TextOverflow.ellipsis),
-                      ),
-                    )
-                    .toList(),
+                items: [
+                  for (final m in _paymentMethods)
+                    _paymentMethodItem(m, _accounts, _creditCards),
+                ],
                 onChanged: (v) => setState(() {
                   _selectedPaymentMethodId = v;
                   // Paying with a credit card is spending from that card.
@@ -2026,7 +1788,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
           child: SizedBox(
             width: double.infinity,
             child: ElevatedButton(
-              onPressed: _update,
+              onPressed: () => saveOnce(_update),
               style: ElevatedButton.styleFrom(
                 padding: const EdgeInsets.all(16),
               ),
@@ -2083,6 +1845,7 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
       paymentMethodId: _type != 'transfer' ? _selectedPaymentMethodId : null,
       toAccountId: _type == 'transfer' ? _toAccountId : null,
       additionalCategories: _type == 'transfer' ? null : _additionalCategories,
+      extraPayment: _paidLoan != null && _extraPayment,
       profileId: widget.transaction.profileId,
       groupId: widget.transaction.groupId,
     );
@@ -2132,6 +1895,31 @@ class _EditTransactionScreenState extends State<EditTransactionScreen> {
 }
 
 // ── Shared Date + Time picker row ─────────────────────────────────────────────
+
+/// Below the loan a transaction pays: what that does, and whether it is on
+/// top of the EMI.
+class _LoanPaymentOption extends StatelessWidget {
+  final bool extra;
+  final ValueChanged<bool> onChanged;
+
+  const _LoanPaymentOption({required this.extra, required this.onChanged});
+
+  @override
+  Widget build(BuildContext context) => SoftPanel(
+    margin: EdgeInsets.zero,
+    child: SwitchListTile(
+      value: extra,
+      onChanged: onChanged,
+      title: const Text('Extra payment'),
+      subtitle: Text(
+        extra
+            ? 'All of it comes off the loan. The next EMI date stays.'
+            : 'Counts as an EMI: lowers the loan and moves the next EMI date.',
+        style: fadedText(context),
+      ),
+    ),
+  );
+}
 
 class _DateTimePickerRow extends StatelessWidget {
   final DateTime date;
@@ -2274,9 +2062,8 @@ const _kAddCategoryValue = ' __add_category__';
 // ── Quick-add category dialog ────────────────────────────────────────────
 //
 // Lets the user create a new category without leaving the transaction form.
-// Kept intentionally lighter than the full AddCategoryScreen (name + a
-// curated set of icons/colors, no budget limit) since it's meant for a fast
-// "oh, I need a category for this" moment mid-entry.
+// Lighter than the full AddCategoryScreen (no budget), since it's meant for a
+// fast "oh, I need a category for this" moment mid-entry.
 
 /// Firestore doesn't confirm a save while offline, so don't wait forever.
 Future<void> _saveNewCategory(Category category) =>
@@ -2332,9 +2119,10 @@ class _QuickAddCategoryDialog extends StatefulWidget {
 class _QuickAddCategoryDialogState extends State<_QuickAddCategoryDialog> {
   final _formKey = GlobalKey<FormState>();
   late final _nameCtrl = TextEditingController(text: widget.initialName);
-  late IconData _selectedIcon = _kQuickCategoryIcons.first.icon;
-  late String _selectedIconName = _kQuickCategoryIcons.first.name;
-  Color _selectedColor = _kQuickCategoryColors.first;
+
+  /// The logo chosen; null goes by the name.
+  String? _logo;
+  Color _color = ColorChoice.colors.first;
   bool _saving = false;
 
   @override
@@ -2358,16 +2146,14 @@ class _QuickAddCategoryDialogState extends State<_QuickAddCategoryDialog> {
     if (!_formKey.currentState!.validate()) return;
     setState(() => _saving = true);
 
-    final colorHex =
-        '#${(_selectedColor.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';
+    final color = _color.toARGB32();
     final category = Category(
       id: DateTime.now().millisecondsSinceEpoch.toString(),
       name: _nameCtrl.text.trim(),
-      icon: _selectedIconName,
-      color: colorHex,
+      icon: _logo == null ? 'Category' : Category.iconOfLogo(_logo!),
+      color: '#${(color & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}',
       type: widget.type,
-      iconCode: _selectedIcon.codePoint,
-      colorValue: _selectedColor.toARGB32(),
+      colorValue: color,
       createdAt: DateTime.now(),
     );
 
@@ -2383,105 +2169,65 @@ class _QuickAddCategoryDialogState extends State<_QuickAddCategoryDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final automatic = Logos.named(_nameCtrl.text);
     return AlertDialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+      contentPadding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
       title: Text(
         'New ${widget.type == 'income' ? 'Income' : 'Expense'} Category',
       ),
-      content: Form(
-        key: _formKey,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              TextFormField(
-                controller: _nameCtrl,
-                autofocus: true,
-                textCapitalization: TextCapitalization.words,
-                decoration: const InputDecoration(
-                  labelText: 'Category Name',
-                  border: OutlineInputBorder(),
-                ),
-                validator: _validateName,
-              ),
-              const SizedBox(height: 16),
-              Text(
-                'Icon',
-                style: TextStyle(
-                  fontWeight: FontWeight.w600,
-                  color: cs.onSurface.withValues(alpha: 0.7),
-                ),
-              ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: _kQuickCategoryIcons.map((def) {
-                  final selected = _selectedIconName == def.name;
-                  return GestureDetector(
-                    onTap: () => setState(() {
-                      _selectedIcon = def.icon;
-                      _selectedIconName = def.name;
-                    }),
-                    child: Container(
-                      width: 40,
-                      height: 40,
-                      decoration: BoxDecoration(
-                        color: selected
-                            ? _selectedColor
-                            : _selectedColor.withValues(alpha: 0.12),
-                        shape: BoxShape.circle,
-                      ),
-                      child: Icon(
-                        def.icon,
-                        size: 20,
-                        color: selected ? Colors.white : _selectedColor,
-                      ),
+      content: SizedBox(
+        width: double.maxFinite,
+        child: Form(
+          key: _formKey,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const SizedBox(height: 6),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    LogoImage(
+                      _logo ?? automatic,
+                      name: _nameCtrl.text,
+                      color: _color,
+                      size: 56,
                     ),
-                  );
-                }).toList(),
-              ),
-              const SizedBox(height: 16),
-              Text(
-                'Color',
-                style: TextStyle(
-                  fontWeight: FontWeight.w600,
-                  color: cs.onSurface.withValues(alpha: 0.7),
-                ),
-              ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: _kQuickCategoryColors.map((color) {
-                  final selected =
-                      _selectedColor.toARGB32() == color.toARGB32();
-                  return GestureDetector(
-                    onTap: () => setState(() => _selectedColor = color),
-                    child: Container(
-                      width: 32,
-                      height: 32,
-                      decoration: BoxDecoration(
-                        color: color,
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: selected ? cs.onSurface : Colors.transparent,
-                          width: 2.5,
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: TextFormField(
+                        controller: _nameCtrl,
+                        autofocus: true,
+                        textCapitalization: TextCapitalization.words,
+                        decoration: const InputDecoration(
+                          labelText: 'Category Name',
+                          border: OutlineInputBorder(),
                         ),
+                        validator: _validateName,
+                        onChanged: (_) => setState(() {}),
                       ),
-                      child: selected
-                          ? const Icon(
-                              Icons.check,
-                              color: Colors.white,
-                              size: 16,
-                            )
-                          : null,
                     ),
-                  );
-                }).toList(),
-              ),
-            ],
+                  ],
+                ),
+                DetailsSheet.heading('Logo'),
+                LogoPicker(
+                  selected: _logo,
+                  automatic: automatic,
+                  name: _nameCtrl.text,
+                  color: _color,
+                  income: widget.type == 'income',
+                  onChanged: (logo) => setState(() => _logo = logo),
+                ),
+                DetailsSheet.heading('Colour in charts'),
+                ColorChoice(
+                  selected: _color,
+                  onChanged: (color) => setState(() => _color = color),
+                ),
+                const SizedBox(height: 8),
+              ],
+            ),
           ),
         ),
       ),
@@ -2505,62 +2251,3 @@ class _QuickAddCategoryDialogState extends State<_QuickAddCategoryDialog> {
   }
 }
 
-class _QuickIconDef {
-  final IconData icon;
-  final String name;
-  const _QuickIconDef(this.icon, this.name);
-}
-
-// A curated subset of the icons already recognised by Category.iconData —
-// enough variety for a quick add without the full icon-section browser.
-const _kQuickCategoryIcons = <_QuickIconDef>[
-  _QuickIconDef(Icons.category, 'Category'),
-  _QuickIconDef(Icons.shopping_cart, 'ShoppingCart'),
-  _QuickIconDef(Icons.restaurant, 'Restaurant'),
-  _QuickIconDef(Icons.local_cafe, 'Cafe'),
-  _QuickIconDef(Icons.home, 'Home'),
-  _QuickIconDef(Icons.directions_car, 'Car'),
-  _QuickIconDef(Icons.local_gas_station, 'GasStation'),
-  _QuickIconDef(Icons.directions_bus, 'Bus'),
-  _QuickIconDef(Icons.movie, 'Movie'),
-  _QuickIconDef(Icons.sports_soccer, 'Sports'),
-  _QuickIconDef(Icons.fitness_center, 'Fitness'),
-  _QuickIconDef(Icons.medical_services, 'MedicalServices'),
-  _QuickIconDef(Icons.school, 'School'),
-  _QuickIconDef(Icons.flight, 'Flight'),
-  _QuickIconDef(Icons.hotel, 'Hotel'),
-  _QuickIconDef(Icons.phone_android, 'Mobile'),
-  _QuickIconDef(Icons.wifi, 'Internet'),
-  _QuickIconDef(Icons.electric_bolt, 'Electricity'),
-  _QuickIconDef(Icons.water_drop, 'Water'),
-  _QuickIconDef(Icons.pets, 'Pets'),
-  _QuickIconDef(Icons.checkroom, 'Clothing'),
-  _QuickIconDef(Icons.work, 'Work'),
-  _QuickIconDef(Icons.savings, 'Savings'),
-  _QuickIconDef(Icons.credit_card, 'CreditCard'),
-  _QuickIconDef(Icons.receipt, 'Receipt'),
-];
-
-// Same palette used by the full category editor (categories_screens.dart),
-// duplicated here so this dialog stays self-contained.
-const _kQuickCategoryColors = <Color>[
-  Color(0xFFE11D48), // Red
-  Color(0xFFF97316), // Orange
-  Color(0xFFF59E0B), // Amber
-  Color(0xFFEAB308), // Yellow
-  Color(0xFF84CC16), // Lime
-  Color(0xFF22C55E), // Green
-  Color(0xFF16A34A), // Emerald
-  Color(0xFF14B8A6), // Teal
-  Color(0xFF06B6D4), // Cyan
-  Color(0xFF3B82F6), // Blue
-  Color(0xFF6366F1), // Indigo
-  Color(0xFF8B5CF6), // Violet
-  Color(0xFFA855F7), // Purple
-  Color(0xFFEC4899), // Pink
-  Color(0xFFF43F5E), // Rose
-  Color(0xFF78716C), // Warm Gray
-  Color(0xFF6B7280), // Cool Gray
-  Color(0xFF92400E), // Brown
-  Color(0xFF065F46), // Dark Green
-];

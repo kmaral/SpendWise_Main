@@ -138,8 +138,11 @@ class ExcelHelper {
         TextCellValue('Lender'),
         TextCellValue('Type'),
         TextCellValue('Principal ($currency)'),
-        TextCellValue('Paid ($currency)'),
-        TextCellValue('Remaining ($currency)'),
+        TextCellValue('Total Paid ($currency)'),
+        TextCellValue('Principal Paid ($currency)'),
+        TextCellValue('Interest Paid ($currency)'),
+        TextCellValue('Principal Remaining ($currency)'),
+        TextCellValue('Interest Remaining ($currency)'),
         TextCellValue('EMI ($currency)'),
         TextCellValue('Interest Rate (%)'),
         TextCellValue('Tenure (Months)'),
@@ -162,7 +165,13 @@ class ExcelHelper {
           TextCellValue(l.type ?? ''),
           DoubleCellValue(l.principalAmount),
           DoubleCellValue(l.totalPaid),
+          DoubleCellValue(l.principalRepaid),
+          DoubleCellValue(l.interestPaid),
           DoubleCellValue(l.remainingAmount),
+          switch (l.plan()) {
+            final plan? => DoubleCellValue(plan.interest),
+            null => TextCellValue(''),
+          },
           DoubleCellValue(l.emiAmount),
           l.interestRate != null
               ? DoubleCellValue(l.interestRate!)
@@ -176,7 +185,7 @@ class ExcelHelper {
         ]);
       }
 
-      const columnCount = 15;
+      const columnCount = 17;
       for (int col = 0; col < columnCount; col++) {
         sheet
             .cell(CellIndex.indexByColumnRow(columnIndex: col, rowIndex: 0))
@@ -292,6 +301,7 @@ class ExcelHelper {
         TextCellValue('Name'),
         TextCellValue('Type'),
         TextCellValue('Fund / Company Name'),
+        TextCellValue('Bank / Broker'),
         TextCellValue('Symbol / Ticker'),
         TextCellValue('Folio Number'),
         TextCellValue('Invested ($currency)'),
@@ -303,7 +313,10 @@ class ExcelHelper {
         TextCellValue('Avg Buy Price ($currency)'),
         TextCellValue('Purchase Date'),
         TextCellValue('Maturity Date'),
-        TextCellValue('SIP Amount ($currency)'),
+        TextCellValue('Interest Rate (%)'),
+        TextCellValue('Interest Added'),
+        TextCellValue('Maturity Amount ($currency)'),
+        TextCellValue('SIP / RD Monthly Amount ($currency)'),
         TextCellValue('SIP Date'),
         TextCellValue('SIP Status'),
         TextCellValue('Notes'),
@@ -323,6 +336,7 @@ class ExcelHelper {
           TextCellValue(inv.name),
           TextCellValue(Investment.typeLabel(inv.type)),
           TextCellValue(inv.fundName ?? ''),
+          TextCellValue(inv.heldWith ?? ''),
           TextCellValue(inv.symbol ?? ''),
           TextCellValue(inv.folioNumber ?? ''),
           DoubleCellValue(inv.investedAmount),
@@ -341,6 +355,16 @@ class ExcelHelper {
               ? TextCellValue(
                   DateFormat('dd-MM-yyyy').format(inv.maturityDate!))
               : TextCellValue(''),
+          inv.interestRate != null
+              ? DoubleCellValue(inv.interestRate!)
+              : TextCellValue(''),
+          TextCellValue(inv.deposit?.compounding.label ?? ''),
+          switch (inv.deposit) {
+            final d? => DoubleCellValue(
+              double.parse(d.maturityValue.toStringAsFixed(2)),
+            ),
+            null => TextCellValue(''),
+          },
           inv.sipAmount != null
               ? DoubleCellValue(inv.sipAmount!)
               : TextCellValue(''),
@@ -354,7 +378,7 @@ class ExcelHelper {
         ]);
       }
 
-      const columnCount = 19;
+      const columnCount = 23;
       for (int col = 0; col < columnCount; col++) {
         sheet
             .cell(CellIndex.indexByColumnRow(columnIndex: col, rowIndex: 0))

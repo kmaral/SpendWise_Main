@@ -2,12 +2,20 @@ import 'package:flutter/material.dart';
 
 import '../../data/data_manager.dart';
 import '../../models/models.dart';
+import '../../widgets/app_logo.dart';
+import '../../widgets/brand_logo.dart';
+import '../../widgets/bank_field.dart';
 import '../../widgets/empty_state.dart';
-import '../../widgets/gradient_hero_card.dart';
-import '../../widgets/money_text.dart';
+import '../../widgets/glass_card.dart';
+import '../../widgets/soft_panel.dart';
 import '../../theme/app_colors.dart';
+import '../../utils/copy_item.dart';
 import '../../utils/money_format.dart';
+import '../../utils/save_once.dart';
 import '../../utils/form_validators.dart';
+import '../cards/card_details.dart';
+import '../cards/cards_screens.dart';
+import 'account_details.dart';
 
 class AccountsScreen extends StatelessWidget {
   final List<Account> accounts;
@@ -26,8 +34,9 @@ class AccountsScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final totalBalance = accounts.fold(0.0, (sum, acc) => sum + acc.balance);
+    final activeCards = creditCards.where((c) => c.isActive);
 
-    return accounts.isEmpty
+    return accounts.isEmpty && creditCards.isEmpty
         ? Center(
             child: EmptyState(
               icon: Icons.account_balance_wallet_outlined,
@@ -35,86 +44,85 @@ class AccountsScreen extends StatelessWidget {
               subtitle: 'Tap + to add your first account',
             ),
           )
-        : Column(
+        : ListView(
+            // Room for the Add button below the last entry.
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
             children: [
-              // Total Balance Card
-              Padding(
-                padding: const EdgeInsets.all(16),
-                child: GradientHeroCard(
-                  label: 'TOTAL BALANCE',
-                  icon: Icons.account_balance_wallet,
-                  amount: MoneyText(
-                    totalBalance,
-                    currency: currency,
-                    compact: true,
-                  ),
-                  trailing: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.18),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Text(
-                      '${accounts.length} account${accounts.length == 1 ? '' : 's'}',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
+              GlassCard(
+                label: 'Total balance',
+                count:
+                    '${accounts.length} account${accounts.length == 1 ? '' : 's'}',
+                amount: formatMoney(totalBalance, currency),
+                // Credit isn't the user's own money, so it stays out of the
+                // total.
+                stats: [
+                  if (creditCards.isNotEmpty) ...[
+                    (
+                      'Owed on cards',
+                      formatMoney(
+                        activeCards.fold(0.0, (s, c) => s + c.outstanding),
+                        currency,
+                        decimals: 0,
                       ),
+                      null,
                     ),
-                  ),
-                ),
+                    (
+                      'Card credit left',
+                      formatMoney(
+                        activeCards.fold(0.0, (s, c) => s + c.available),
+                        currency,
+                        decimals: 0,
+                      ),
+                      null,
+                    ),
+                  ],
+                ],
               ),
-              // Accounts List
-              Expanded(
-                child: ListView.builder(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 96),
-                  itemCount: accounts.length,
-                  itemBuilder: (context, i) {
-                    final account = accounts[i];
-                    return Card(
-                      margin: const EdgeInsets.only(bottom: 12),
-                      child: ListTile(
-                        leading: CircleAvatar(
-                          backgroundColor: account.color,
-                          child: Icon(account.icon, color: Colors.white),
-                        ),
-                        title: Text(
-                          account.name,
-                          style: const TextStyle(fontWeight: FontWeight.bold),
-                        ),
-                        subtitle: Text(
-                          account.type.replaceAll('_', ' ').toUpperCase(),
-                        ),
-                        trailing: MoneyText(
-                          account.balance,
+              const SizedBox(height: 20),
+              if (accounts.isNotEmpty) ...[
+                const ListTitle('Accounts'),
+                SoftPanel(
+                  margin: const EdgeInsets.only(bottom: 20),
+                  child: Column(
+                    children: [
+                      for (final a in accounts)
+                        AccountRow(
+                          account: a,
                           currency: currency,
-                          style: const TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w800,
-                          ),
+                          onTap: () async {
+                            if (await openAccount(
+                              context,
+                              a,
+                              currency,
+                              creditCards,
+                            )) {
+                              onChanged();
+                            }
+                          },
                         ),
-                        onTap: () async {
-                          await Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (context) => EditAccountScreen(
-                                account: account,
-                                currency: currency,
-                                creditCards: creditCards,
-                              ),
-                            ),
-                          );
-                          onChanged();
-                        },
-                      ),
-                    );
-                  },
+                    ],
+                  ),
                 ),
-              ),
+              ],
+              if (creditCards.isNotEmpty) ...[
+                const ListTitle('Credit cards'),
+                SoftPanel(
+                  child: Column(
+                    children: [
+                      for (final c in creditCards)
+                        CreditCardRow(
+                          card: c,
+                          currency: currency,
+                          onTap: () async {
+                            if (await openCreditCard(context, c, currency)) {
+                              onChanged();
+                            }
+                          },
+                        ),
+                    ],
+                  ),
+                ),
+              ],
             ],
           );
   }
@@ -124,17 +132,21 @@ class AddAccountScreen extends StatefulWidget {
   final String currency;
   final List<CreditCard> creditCards;
 
+  /// Fills the form in from this one.
+  final Account? copyFrom;
+
   const AddAccountScreen({
     super.key,
     required this.currency,
     required this.creditCards,
+    this.copyFrom,
   });
 
   @override
   State<AddAccountScreen> createState() => _AddAccountScreenState();
 }
 
-class _AddAccountScreenState extends State<AddAccountScreen> {
+class _AddAccountScreenState extends State<AddAccountScreen> with SaveOnce {
   final _formKey = GlobalKey<FormState>();
   final _nameCtrl = TextEditingController();
   final _balanceCtrl = TextEditingController(text: '0');
@@ -147,13 +159,50 @@ class _AddAccountScreenState extends State<AddAccountScreen> {
   final _debitCardExpiryCtrl = TextEditingController();
   String _type = 'cash';
   bool _isDefault = false;
-  String? _linkedCardId;
+
+  @override
+  void initState() {
+    super.initState();
+    final from = widget.copyFrom;
+    if (from == null) return;
+    // The balance stays 0: the same money isn't there twice.
+    _type = from.type == 'bank' ? 'bank' : 'cash';
+    _nameCtrl.text = from.name;
+    _accountHolderNameCtrl.text = from.accountHolderName ?? '';
+    _bankNameCtrl.text = from.bankName ?? '';
+    _branchNameCtrl.text = from.branchName ?? '';
+    _accountNumberCtrl.text = from.accountNumber ?? '';
+    _ifscCodeCtrl.text = from.ifscCode ?? '';
+    _debitCardNumberCtrl.text = from.debitCardNumber ?? '';
+    _debitCardExpiryCtrl.text = from.debitCardExpiry ?? '';
+  }
+
+  /// Rebuilds the type field with [_type] after the card form was left.
+  int _typeFieldVersion = 0;
+
+  /// A card has a limit and an amount owed rather than a balance.
+  Future<void> _addCard() async {
+    final added = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => AddCreditCardScreen(currency: widget.currency),
+      ),
+    );
+    if (!mounted) return;
+    if (added == true) {
+      Navigator.pop(context);
+    } else {
+      setState(() => _typeFieldVersion++);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Add Account'),
+        title: LogoTitle(
+          widget.copyFrom == null ? 'Add Account' : 'Copy Account',
+        ),
         elevation: 0,
         flexibleSpace: Container(
           decoration: BoxDecoration(gradient: HeaderColors.gradientOf(context)),
@@ -173,7 +222,7 @@ class _AddAccountScreenState extends State<AddAccountScreen> {
                 border: OutlineInputBorder(),
                 hintText: 'e.g., My Wallet, Savings',
               ),
-              validator: (v) => v?.isEmpty ?? true ? 'Required' : null,
+              validator: (v) => v?.trim().isEmpty ?? true ? 'Required' : null,
             ),
             const SizedBox(height: 16),
             TextFormField(
@@ -187,6 +236,7 @@ class _AddAccountScreenState extends State<AddAccountScreen> {
             ),
             const SizedBox(height: 16),
             DropdownButtonFormField<String>(
+              key: ValueKey(_typeFieldVersion),
               initialValue: _type,
               decoration: const InputDecoration(
                 labelText: 'Account Type',
@@ -195,12 +245,13 @@ class _AddAccountScreenState extends State<AddAccountScreen> {
               items: const [
                 DropdownMenuItem(value: 'cash', child: Text('Cash')),
                 DropdownMenuItem(value: 'bank', child: Text('Bank Account')),
-                // DropdownMenuItem(
-                //   value: 'credit_card',
-                //   child: Text('Credit Card'),
-                // ),
+                DropdownMenuItem(
+                  value: 'credit_card',
+                  child: Text('Credit Card'),
+                ),
               ],
-              onChanged: (v) => setState(() => _type = v!),
+              onChanged: (v) =>
+                  v == 'credit_card' ? _addCard() : setState(() => _type = v!),
             ),
             const SizedBox(height: 16),
             TextFormField(
@@ -213,14 +264,13 @@ class _AddAccountScreenState extends State<AddAccountScreen> {
               keyboardType: TextInputType.number,
               validator: validateNumber,
             ),
-            if (_type == 'bank' || _type == 'credit_card') ...[
+            if (_type == 'bank') ...[
               const SizedBox(height: 16),
-              TextFormField(
+              BankField(
                 controller: _bankNameCtrl,
                 decoration: const InputDecoration(
                   labelText: 'Bank Name',
                   border: OutlineInputBorder(),
-                  hintText: 'e.g., HDFC, SBI',
                   prefixIcon: Icon(Icons.account_balance),
                 ),
               ),
@@ -298,26 +348,6 @@ class _AddAccountScreenState extends State<AddAccountScreen> {
                 keyboardType: TextInputType.datetime,
               ),
             ],
-            if (_type == 'credit_card' && widget.creditCards.isNotEmpty) ...[
-              const SizedBox(height: 16),
-              DropdownButtonFormField<String>(
-                initialValue: _linkedCardId,
-                decoration: const InputDecoration(
-                  labelText: 'Link to Credit Card',
-                  border: OutlineInputBorder(),
-                ),
-                items: [
-                  const DropdownMenuItem(value: null, child: Text('None')),
-                  ...widget.creditCards.map(
-                    (card) => DropdownMenuItem(
-                      value: card.id,
-                      child: Text(card.name),
-                    ),
-                  ),
-                ],
-                onChanged: (v) => setState(() => _linkedCardId = v),
-              ),
-            ],
           ],
         ),
       ),
@@ -335,7 +365,7 @@ class _AddAccountScreenState extends State<AddAccountScreen> {
         ),
         child: SafeArea(
           child: ElevatedButton.icon(
-            onPressed: _save,
+            onPressed: () => saveOnce(_save),
             icon: const Icon(Icons.add),
             label: const Text('Add Account'),
             style: ElevatedButton.styleFrom(
@@ -392,8 +422,16 @@ class _AddAccountScreenState extends State<AddAccountScreen> {
       debitCardExpiry: _debitCardExpiryCtrl.text.isEmpty
           ? null
           : _debitCardExpiryCtrl.text,
-      linkedCardId: _linkedCardId,
     );
+
+    if (widget.copyFrom != null &&
+        (await DataManager.getAccounts()).any(
+          (o) => accountKey(o) == accountKey(account),
+        )) {
+      if (mounted)
+        showSameItem(context, account.name, 'name, bank or account number');
+      return;
+    }
 
     await DataManager.saveAccount(account);
 
@@ -401,7 +439,7 @@ class _AddAccountScreenState extends State<AddAccountScreen> {
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(const SnackBar(content: Text('Account added')));
-      Navigator.pop(context);
+      Navigator.pop(context, true);
     }
   }
 }
@@ -422,7 +460,7 @@ class EditAccountScreen extends StatefulWidget {
   State<EditAccountScreen> createState() => _EditAccountScreenState();
 }
 
-class _EditAccountScreenState extends State<EditAccountScreen> {
+class _EditAccountScreenState extends State<EditAccountScreen> with SaveOnce {
   final _formKey = GlobalKey<FormState>();
   late TextEditingController _nameCtrl;
   late TextEditingController _balanceCtrl;
@@ -470,13 +508,28 @@ class _EditAccountScreenState extends State<EditAccountScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Edit Account'),
+        title: const LogoTitle('Edit Account'),
         elevation: 0,
         flexibleSpace: Container(
           decoration: BoxDecoration(gradient: HeaderColors.gradientOf(context)),
         ),
         actions: [
-          IconButton(icon: const Icon(Icons.delete), onPressed: _delete),
+          CopyButton(
+            onPressed: () => saveOnce(
+              () => openCopy(
+                context,
+                AddAccountScreen(
+                  currency: widget.currency,
+                  creditCards: widget.creditCards,
+                  copyFrom: widget.account,
+                ),
+              ),
+            ),
+          ),
+          IconButton(
+            icon: const Icon(Icons.delete),
+            onPressed: () => saveOnce(_delete),
+          ),
         ],
       ),
       body: Form(
@@ -497,7 +550,7 @@ class _EditAccountScreenState extends State<EditAccountScreen> {
                 labelText: 'Account Name',
                 border: OutlineInputBorder(),
               ),
-              validator: (v) => v?.isEmpty ?? true ? 'Required' : null,
+              validator: (v) => v?.trim().isEmpty ?? true ? 'Required' : null,
             ),
             const SizedBox(height: 16),
             TextFormField(
@@ -539,7 +592,7 @@ class _EditAccountScreenState extends State<EditAccountScreen> {
             ),
             if (_type == 'bank' || _type == 'credit_card') ...[
               const SizedBox(height: 16),
-              TextFormField(
+              BankField(
                 controller: _bankNameCtrl,
                 decoration: const InputDecoration(
                   labelText: 'Bank Name',
@@ -623,6 +676,7 @@ class _EditAccountScreenState extends State<EditAccountScreen> {
             if (_type == 'credit_card' && widget.creditCards.isNotEmpty) ...[
               const SizedBox(height: 16),
               DropdownButtonFormField<String>(
+                isExpanded: true,
                 initialValue: _linkedCardId,
                 decoration: const InputDecoration(
                   labelText: 'Link to Credit Card',
@@ -633,7 +687,22 @@ class _EditAccountScreenState extends State<EditAccountScreen> {
                   ...widget.creditCards.map(
                     (card) => DropdownMenuItem(
                       value: card.id,
-                      child: Text(card.name),
+                      child: Row(
+                        children: [
+                          BrandLogo.small(
+                            Brands.ofCard(card),
+                            icon: Icons.credit_card,
+                            color: const Color(0xFF9C27B0),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              card.name,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ],
@@ -658,7 +727,7 @@ class _EditAccountScreenState extends State<EditAccountScreen> {
         ),
         child: SafeArea(
           child: ElevatedButton.icon(
-            onPressed: _update,
+            onPressed: () => saveOnce(_update),
             icon: const Icon(Icons.save),
             label: const Text('Update Account'),
             style: ElevatedButton.styleFrom(

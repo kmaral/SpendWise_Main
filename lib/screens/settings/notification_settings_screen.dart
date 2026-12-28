@@ -1,34 +1,13 @@
-import 'dart:io';
+import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 import '../../models/models.dart';
 import '../../services/notification_service.dart';
+import '../../services/reminders.dart';
 import '../../theme/app_colors.dart';
-
-// ── Prefs keys ────────────────────────────────────────────────────────────────
-
-const _kTxnEnabled = 'notif_txn_enabled';
-const _kTxnDaily = 'notif_txn_daily';
-const _kTxnDays = 'notif_txn_days'; // "1,3,5"
-const _kTxnHour = 'notif_txn_hour';
-const _kTxnMin = 'notif_txn_min';
-
-const _kInvEnabled = 'notif_inv_enabled';
-const _kInvDay = 'notif_inv_day';
-const _kInvHour = 'notif_inv_hour';
-const _kInvMin = 'notif_inv_min';
-
-const _kLoanEnabled = 'notif_loan_enabled';
-const _kLoanBefore = 'notif_loan_before';
-const _kLoanHour = 'notif_loan_hour';
-const _kLoanMin = 'notif_loan_min';
-
-const _kCardEnabled = 'notif_card_enabled';
-const _kCardBefore = 'notif_card_before';
-const _kCardHour = 'notif_card_hour';
-const _kCardMin = 'notif_card_min';
+import '../../widgets/app_logo.dart';
 
 // ── Screen ────────────────────────────────────────────────────────────────────
 
@@ -51,283 +30,174 @@ class NotificationSettingsScreen extends StatefulWidget {
 
 class _NotificationSettingsScreenState
     extends State<NotificationSettingsScreen> {
-  bool _loading = true;
-  bool _saving = false;
+  ReminderSettings? _settings;
+  bool _allowed = true;
   bool _canExactAlarm = true;
+  late final AppLifecycleListener _lifecycle;
 
-  // Transactions
-  bool _txnEnabled = false;
-  bool _txnDaily = true;
-  List<int> _txnDays = []; // 1=Mon…7=Sun
-  TimeOfDay _txnTime = const TimeOfDay(hour: 21, minute: 0);
-
-  // Investments
-  bool _invEnabled = false;
-  int _invDay = 1;
-  TimeOfDay _invTime = const TimeOfDay(hour: 10, minute: 0);
-
-  // Loans
-  bool _loanEnabled = false;
-  int _loanBefore = 3;
-  TimeOfDay _loanTime = const TimeOfDay(hour: 9, minute: 0);
-
-  // Credit Cards
-  bool _cardEnabled = false;
-  int _cardBefore = 3;
-  TimeOfDay _cardTime = const TimeOfDay(hour: 9, minute: 0);
+  /// Changes are saved and planned one after another. One that is waiting
+  /// takes along whatever is changed before its turn.
+  Future<void> _queue = Future.value();
+  final Set<Reminder> _waiting = {};
 
   @override
   void initState() {
     super.initState();
+    // The permissions are given on another screen.
+    _lifecycle = AppLifecycleListener(onResume: _checkPermissions);
     _load();
   }
 
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    super.dispose();
+  }
+
   Future<void> _load() async {
-    final p = await SharedPreferences.getInstance();
+    final settings = await ReminderSettings.load();
+    if (!mounted) return;
+    setState(() => _settings = settings);
+    await _checkPermissions();
+  }
+
+  Future<void> _checkPermissions() async {
+    final allowed = await NotificationService.areAllowed();
     final canExact = await NotificationService.canScheduleExactAlarms();
+    if (!mounted) return;
     setState(() {
-      _txnEnabled = p.getBool(_kTxnEnabled) ?? false;
-      _txnDaily = p.getBool(_kTxnDaily) ?? true;
-      final days = p.getString(_kTxnDays) ?? '';
-      _txnDays = days.isEmpty ? [] : days.split(',').map(int.parse).toList();
-      _txnTime = TimeOfDay(
-        hour: p.getInt(_kTxnHour) ?? 21,
-        minute: p.getInt(_kTxnMin) ?? 0,
-      );
-
-      _invEnabled = p.getBool(_kInvEnabled) ?? false;
-      _invDay = p.getInt(_kInvDay) ?? 1;
-      _invTime = TimeOfDay(
-        hour: p.getInt(_kInvHour) ?? 10,
-        minute: p.getInt(_kInvMin) ?? 0,
-      );
-
-      _loanEnabled = p.getBool(_kLoanEnabled) ?? false;
-      _loanBefore = p.getInt(_kLoanBefore) ?? 3;
-      _loanTime = TimeOfDay(
-        hour: p.getInt(_kLoanHour) ?? 9,
-        minute: p.getInt(_kLoanMin) ?? 0,
-      );
-
-      _cardEnabled = p.getBool(_kCardEnabled) ?? false;
-      _cardBefore = p.getInt(_kCardBefore) ?? 3;
-      _cardTime = TimeOfDay(
-        hour: p.getInt(_kCardHour) ?? 9,
-        minute: p.getInt(_kCardMin) ?? 0,
-      );
-
+      _allowed = allowed;
       _canExactAlarm = canExact;
-      _loading = false;
     });
   }
 
-  Future<void> _save() async {
-    setState(() => _saving = true);
+  /// Saves and plans [r] after [change].
+  void _change(Reminder r, VoidCallback change) {
+    setState(change);
+    if (!_waiting.add(r)) return;
+    final settings = _settings!;
+    _queue = _queue.then((_) async {
+      _waiting.remove(r);
+      try {
+        await settings.save(r);
+        await settings.plan(
+          r,
+          loans: widget.loans,
+          cards: widget.creditCards,
+          currency: widget.currency,
+        );
+      } catch (e) {
+        debugPrint('Reminder not saved: $e');
+        if (mounted) _say("Couldn't set this reminder. Please try again.");
+      }
+    });
+  }
 
-    // Request permissions first if any category is enabled
-    if (_txnEnabled || _invEnabled || _loanEnabled || _cardEnabled) {
-      await NotificationService.requestPermissions();
-    }
-
-    final p = await SharedPreferences.getInstance();
-
-    // Save prefs
-    await p.setBool(_kTxnEnabled, _txnEnabled);
-    await p.setBool(_kTxnDaily, _txnDaily);
-    await p.setString(_kTxnDays, _txnDays.join(','));
-    await p.setInt(_kTxnHour, _txnTime.hour);
-    await p.setInt(_kTxnMin, _txnTime.minute);
-
-    await p.setBool(_kInvEnabled, _invEnabled);
-    await p.setInt(_kInvDay, _invDay);
-    await p.setInt(_kInvHour, _invTime.hour);
-    await p.setInt(_kInvMin, _invTime.minute);
-
-    await p.setBool(_kLoanEnabled, _loanEnabled);
-    await p.setInt(_kLoanBefore, _loanBefore);
-    await p.setInt(_kLoanHour, _loanTime.hour);
-    await p.setInt(_kLoanMin, _loanTime.minute);
-
-    await p.setBool(_kCardEnabled, _cardEnabled);
-    await p.setInt(_kCardBefore, _cardBefore);
-    await p.setInt(_kCardHour, _cardTime.hour);
-    await p.setInt(_kCardMin, _cardTime.minute);
-
-    // Schedule / cancel
-    if (_txnEnabled) {
-      await NotificationService.scheduleTransactionReminder(
-        daily: _txnDaily,
-        daysOfWeek: _txnDays,
-        hour: _txnTime.hour,
-        minute: _txnTime.minute,
-      );
-    } else {
-      await NotificationService.cancelTransactions();
-    }
-
-    if (_invEnabled) {
-      await NotificationService.scheduleInvestmentReminder(
-        dayOfMonth: _invDay,
-        hour: _invTime.hour,
-        minute: _invTime.minute,
-      );
-    } else {
-      await NotificationService.cancelInvestments();
-    }
-
-    if (_loanEnabled) {
-      await NotificationService.scheduleLoanReminders(
-        loans: widget.loans,
-        daysBefore: _loanBefore,
-        hour: _loanTime.hour,
-        minute: _loanTime.minute,
-        currency: widget.currency,
-      );
-    } else {
-      await NotificationService.cancelLoans();
-    }
-
-    if (_cardEnabled) {
-      await NotificationService.scheduleCreditCardReminders(
-        cards: widget.creditCards,
-        daysBefore: _cardBefore,
-        hour: _cardTime.hour,
-        minute: _cardTime.minute,
-        currency: widget.currency,
-      );
-    } else {
-      await NotificationService.cancelCards();
-    }
-
-    if (mounted) {
-      setState(() => _saving = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Notification settings saved'),
-          behavior: SnackBarBehavior.floating,
+  Future<void> _toggle(Reminder r, bool on) async {
+    if (!on) return _change(r, () => _settings!.on.remove(r));
+    final allowed = await NotificationService.requestPermissions();
+    if (!mounted) return;
+    setState(() => _allowed = allowed);
+    if (!allowed) {
+      _say(
+        'Notifications are blocked for SpendWise',
+        action: const SnackBarAction(
+          label: 'Settings',
+          onPressed: openAppSettings,
         ),
       );
+      return;
     }
+    _change(r, () => _settings!.on.add(r));
+    final (title, body) = _describe(r);
+    try {
+      await NotificationService.showReminderOn(r.index, title, body);
+    } catch (e) {
+      debugPrint('Reminder not confirmed: $e');
+    }
+    _checkPermissions();
   }
+
+  /// What the notification says when [r] is switched on.
+  (String, String) _describe(Reminder r) {
+    final s = _settings!;
+    final at = 'at ${s.times[r]!.format(context)}';
+    String before(String what) =>
+        '${s.before[r]} day${s.before[r] == 1 ? '' : 's'} before $what, $at';
+    return switch (r) {
+      Reminder.transactions => (
+        'Transaction reminders are on',
+        s.daily ? 'Every day $at' : 'On the days you chose, $at',
+      ),
+      Reminder.investments => (
+        'Investment reminders are on',
+        'On day ${s.dayOfMonth} of every month, $at',
+      ),
+      Reminder.loans => ('Loan reminders are on', before('each EMI is due')),
+      Reminder.cards => (
+        'Credit card reminders are on',
+        before('each payment is due'),
+      ),
+    };
+  }
+
+  void _say(String text, {SnackBarAction? action}) =>
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(text), action: action));
+
+  Widget _timeTile(Reminder r) => _TimeTile(
+    label: 'Reminder time',
+    time: _settings!.times[r]!,
+    onChanged: (t) => _change(r, () => _settings!.times[r] = t),
+  );
+
+  Widget _beforeTile(Reminder r) => _StepperTile(
+    label: 'Days before due date',
+    value: _settings!.before[r]!,
+    min: 1,
+    max: 14,
+    onChanged: (v) => _change(r, () => _settings!.before[r] = v),
+  );
 
   @override
   Widget build(BuildContext context) {
+    final s = _settings;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Notification Settings'),
+        title: const LogoTitle('Notification Settings'),
         flexibleSpace: Container(
           decoration: BoxDecoration(
             gradient: HeaderColors.gradientOf(context),
           ),
         ),
         centerTitle: false,
-        actions: [
-          TextButton(
-            onPressed: _saving ? null : _save,
-            style: TextButton.styleFrom(foregroundColor: Colors.white),
-            child: _saving
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: Colors.white,
-                    ),
-                  )
-                : const Text(
-                    'Save',
-                    style: TextStyle(
-                      fontWeight: FontWeight.bold,
-                      color: Colors.white,
-                    ),
-                  ),
-          ),
-        ],
       ),
-      body: _loading
+      body: s == null
           ? const Center(child: CircularProgressIndicator())
           : ListView(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
               children: [
-                // ── Exact alarm permission warning (Android 12+) ────────────
-                if (Platform.isAndroid && !_canExactAlarm) ...[
-                  Container(
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFF59E0B).withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(
-                        color: const Color(0xFFF59E0B).withValues(alpha: 0.5),
-                        width: 1.5,
-                      ),
-                    ),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Padding(
-                          padding: EdgeInsets.only(top: 2),
-                          child: Icon(
-                            Icons.alarm_off_rounded,
-                            color: Color(0xFFF59E0B),
-                            size: 20,
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text(
-                                'Exact Alarm Permission Needed',
-                                style: TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 13,
-                                  color: Color(0xFFF59E0B),
-                                ),
-                              ),
-                              const SizedBox(height: 3),
-                              Text(
-                                'Android requires "Alarms & Reminders" permission for notifications to fire at the exact time you set. Tap Grant to enable it in system settings.',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.65),
-                                ),
-                              ),
-                              const SizedBox(height: 8),
-                              SizedBox(
-                                height: 32,
-                                child: ElevatedButton(
-                                  onPressed: () async {
-                                    await NotificationService.openExactAlarmSettings();
-                                    // Re-check after returning from settings
-                                    final can =
-                                        await NotificationService.canScheduleExactAlarms();
-                                    if (mounted) {
-                                      setState(() => _canExactAlarm = can);
-                                    }
-                                  },
-                                  style: ElevatedButton.styleFrom(
-                                    backgroundColor: const Color(0xFFF59E0B),
-                                    foregroundColor: Colors.white,
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 16,
-                                    ),
-                                    textStyle: const TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  ),
-                                  child: const Text('Grant Permission'),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
+                if (!_allowed && s.on.isNotEmpty)
+                  _Warning(
+                    icon: Icons.notifications_off_outlined,
+                    title: 'Notifications Are Blocked',
+                    text:
+                        'Your reminders are on, but this phone is not letting '
+                        'SpendWise show them.',
+                    button: 'Open Settings',
+                    onPressed: openAppSettings,
+                  )
+                else if (!_canExactAlarm)
+                  const _Warning(
+                    icon: Icons.alarm_off_rounded,
+                    title: 'Exact Alarm Permission Needed',
+                    text:
+                        'Without the "Alarms & Reminders" permission, Android '
+                        'may show reminders later than the time you set.',
+                    button: 'Grant Permission',
+                    onPressed: NotificationService.openExactAlarmSettings,
                   ),
-                  const SizedBox(height: 12),
-                ],
 
                 // ── Intro banner ────────────────────────────────────────────
                 Container(
@@ -348,7 +218,7 @@ class _NotificationSettingsScreenState
                       const SizedBox(width: 12),
                       Expanded(
                         child: Text(
-                          'Configure reminders for each section. Changes take effect after saving.',
+                          'Switch on the reminders you want. They come from the app on this phone, and are saved as you change them.',
                           style: TextStyle(
                             fontSize: 13,
                             color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.65),
@@ -366,36 +236,40 @@ class _NotificationSettingsScreenState
                   color: const Color(0xFF3B82F6),
                   title: 'Transactions',
                   subtitle: 'Remind you to log daily expenses',
-                  enabled: _txnEnabled,
-                  onToggle: (v) => setState(() => _txnEnabled = v),
+                  enabled: s.on.contains(Reminder.transactions),
+                  onToggle: (v) => _toggle(Reminder.transactions, v),
                   children: [
                     _SwitchRow(
                       label: 'Remind every day',
-                      value: _txnDaily,
-                      onChanged: (v) => setState(() => _txnDaily = v),
+                      value: s.daily,
+                      onChanged: (v) =>
+                          _change(Reminder.transactions, () => s.daily = v),
                     ),
-                    if (!_txnDaily) ...[
-                      const Padding(
-                        padding: EdgeInsets.fromLTRB(16, 8, 16, 4),
+                    if (!s.daily) ...[
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
                         child: Text(
-                          'Select days',
+                          s.days.isEmpty
+                              ? 'Choose at least one day'
+                              : 'Select days',
                           style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w600,
-                            color: Colors.grey,
+                            color: s.days.isEmpty
+                                ? AppColors.expense(context)
+                                : Colors.grey,
                           ),
                         ),
                       ),
                       _DaySelector(
-                        selected: _txnDays,
-                        onChanged: (days) => setState(() => _txnDays = days),
+                        selected: s.days,
+                        onChanged: (days) => _change(
+                          Reminder.transactions,
+                          () => s.days = days,
+                        ),
                       ),
                     ],
-                    _TimeTile(
-                      label: 'Reminder time',
-                      time: _txnTime,
-                      onChanged: (t) => setState(() => _txnTime = t),
-                    ),
+                    _timeTile(Reminder.transactions),
                   ],
                 ),
                 const SizedBox(height: 14),
@@ -406,19 +280,16 @@ class _NotificationSettingsScreenState
                   color: const Color(0xFF8B5CF6),
                   title: 'Investments',
                   subtitle: 'Monthly reminder to update portfolio values',
-                  enabled: _invEnabled,
-                  onToggle: (v) => setState(() => _invEnabled = v),
+                  enabled: s.on.contains(Reminder.investments),
+                  onToggle: (v) => _toggle(Reminder.investments, v),
                   children: [
                     _DayOfMonthTile(
                       label: 'Day of month',
-                      value: _invDay,
-                      onChanged: (v) => setState(() => _invDay = v),
+                      value: s.dayOfMonth,
+                      onChanged: (v) =>
+                          _change(Reminder.investments, () => s.dayOfMonth = v),
                     ),
-                    _TimeTile(
-                      label: 'Reminder time',
-                      time: _invTime,
-                      onChanged: (t) => setState(() => _invTime = t),
-                    ),
+                    _timeTile(Reminder.investments),
                   ],
                 ),
                 const SizedBox(height: 14),
@@ -429,23 +300,13 @@ class _NotificationSettingsScreenState
                   color: const Color(0xFFF59E0B),
                   title: 'Loans',
                   subtitle: 'Reminder before EMI due dates',
-                  enabled: _loanEnabled,
-                  onToggle: (v) => setState(() => _loanEnabled = v),
+                  enabled: s.on.contains(Reminder.loans),
+                  onToggle: (v) => _toggle(Reminder.loans, v),
                   badge:
                       '${widget.loans.where((l) => l.status == 'active').length} active',
                   children: [
-                    _StepperTile(
-                      label: 'Days before due date',
-                      value: _loanBefore,
-                      min: 1,
-                      max: 14,
-                      onChanged: (v) => setState(() => _loanBefore = v),
-                    ),
-                    _TimeTile(
-                      label: 'Reminder time',
-                      time: _loanTime,
-                      onChanged: (t) => setState(() => _loanTime = t),
-                    ),
+                    _beforeTile(Reminder.loans),
+                    _timeTile(Reminder.loans),
                   ],
                 ),
                 const SizedBox(height: 14),
@@ -456,27 +317,80 @@ class _NotificationSettingsScreenState
                   color: const Color(0xFF9C27B0),
                   title: 'Credit Cards',
                   subtitle: 'Reminder before payment due dates',
-                  enabled: _cardEnabled,
-                  onToggle: (v) => setState(() => _cardEnabled = v),
+                  enabled: s.on.contains(Reminder.cards),
+                  onToggle: (v) => _toggle(Reminder.cards, v),
                   badge:
                       '${widget.creditCards.where((c) => c.isActive).length} active',
                   children: [
-                    _StepperTile(
-                      label: 'Days before due date',
-                      value: _cardBefore,
-                      min: 1,
-                      max: 14,
-                      onChanged: (v) => setState(() => _cardBefore = v),
-                    ),
-                    _TimeTile(
-                      label: 'Reminder time',
-                      time: _cardTime,
-                      onChanged: (t) => setState(() => _cardTime = t),
-                    ),
+                    _beforeTile(Reminder.cards),
+                    _timeTile(Reminder.cards),
                   ],
                 ),
               ],
             ),
+    );
+  }
+}
+
+/// Something on the phone that keeps reminders from arriving.
+class _Warning extends StatelessWidget {
+  final IconData icon;
+  final String title, text, button;
+  final VoidCallback onPressed;
+
+  const _Warning({
+    required this.icon,
+    required this.title,
+    required this.text,
+    required this.button,
+    required this.onPressed,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final color = AppColors.warning(context);
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: color.withValues(alpha: 0.5), width: 1.5),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, color: color, size: 20),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 13,
+                    color: color,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  text,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: Theme.of(
+                      context,
+                    ).colorScheme.onSurface.withValues(alpha: 0.65),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                FilledButton(onPressed: onPressed, child: Text(button)),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

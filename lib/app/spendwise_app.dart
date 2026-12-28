@@ -6,6 +6,7 @@ import '../screens/auth/security_screens.dart';
 import '../screens/main_screen.dart';
 import '../screens/splash_screen.dart';
 import '../theme/app_customization.dart';
+import '../utils/budget.dart';
 import '../utils/online_orders.dart';
 import '../theme/app_theme.dart';
 
@@ -68,6 +69,7 @@ class _SpendWiseAppState extends State<SpendWiseApp>
       prefsLoad,
       AppCustomization.load(),
       OnlineStores.load(),
+      BudgetPlans.load(),
       Future.delayed(const Duration(milliseconds: 2000)),
     ]);
     final prefs = await prefsLoad;

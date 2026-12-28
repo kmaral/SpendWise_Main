@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:connectivity_plus/connectivity_plus.dart';
 import '../models/models.dart' as models;
 import '../models/models.dart'
     show Category, Account, Loan, CreditCard, PaymentMethod;
@@ -20,6 +21,36 @@ class FirebaseService {
       _firestore.collection('paymentMethods');
   static CollectionReference get _investmentsRef =>
       _firestore.collection('investments');
+
+  /// Firestore keeps a write on the phone at once and sends it when it can,
+  /// but only reports it as done when the server has it. Offline that would
+  /// be never, so don't wait then.
+  static Future<void> _write(Future<void> write) async {
+    final network = await Connectivity().checkConnectivity();
+    if (network.every((n) => n == ConnectivityResult.none)) {
+      write.catchError((Object e) => print('Error sending a change: $e'));
+      return;
+    }
+    await write.timeout(
+      const Duration(seconds: 10),
+      onTimeout: () => print('No answer yet; the change is sent later.'),
+    );
+  }
+
+  /// Whether the server answers. The reads below return an empty list when
+  /// they fail, which looks the same as having no data.
+  static Future<bool> isReachable() async {
+    try {
+      await _transactionsRef
+          .limit(1)
+          .get(const GetOptions(source: Source.server))
+          .timeout(const Duration(seconds: 20));
+      return true;
+    } catch (e) {
+      print('Firestore unreachable: $e');
+      return false;
+    }
+  }
 
   // Transactions
   static Future<List<models.Transaction>> getTransactions({
@@ -54,7 +85,7 @@ class FirebaseService {
 
   static Future<void> saveTransaction(models.Transaction transaction) async {
     try {
-      await _transactionsRef.doc(transaction.id).set(transaction.toJson());
+      await _write(_transactionsRef.doc(transaction.id).set(transaction.toJson()));
     } catch (e) {
       print('Error saving transaction: $e');
       rethrow;
@@ -63,7 +94,7 @@ class FirebaseService {
 
   static Future<void> deleteTransaction(String id) async {
     try {
-      await _transactionsRef.doc(id).delete();
+      await _write(_transactionsRef.doc(id).delete());
     } catch (e) {
       print('Error deleting transaction: $e');
       rethrow;
@@ -116,7 +147,7 @@ class FirebaseService {
 
   static Future<void> saveCategory(Category category) async {
     try {
-      await _categoriesRef.doc(category.id).set(category.toJson());
+      await _write(_categoriesRef.doc(category.id).set(category.toJson()));
     } catch (e) {
       print('Error saving category: $e');
       rethrow;
@@ -125,7 +156,7 @@ class FirebaseService {
 
   static Future<void> deleteCategory(String id) async {
     try {
-      await _categoriesRef.doc(id).delete();
+      await _write(_categoriesRef.doc(id).delete());
     } catch (e) {
       print('Error deleting category: $e');
       rethrow;
@@ -198,7 +229,7 @@ class FirebaseService {
 
   static Future<void> saveAccount(Account account) async {
     try {
-      await _accountsRef.doc(account.id).set(account.toJson());
+      await _write(_accountsRef.doc(account.id).set(account.toJson()));
     } catch (e) {
       print('Error saving account: $e');
       rethrow;
@@ -207,7 +238,7 @@ class FirebaseService {
 
   static Future<void> deleteAccount(String id) async {
     try {
-      await _accountsRef.doc(id).delete();
+      await _write(_accountsRef.doc(id).delete());
     } catch (e) {
       print('Error deleting account: $e');
       rethrow;
@@ -277,7 +308,7 @@ class FirebaseService {
 
   static Future<void> saveLoan(Loan loan) async {
     try {
-      await _loansRef.doc(loan.id).set(loan.toJson());
+      await _write(_loansRef.doc(loan.id).set(loan.toJson()));
     } catch (e) {
       print('Error saving loan: $e');
       rethrow;
@@ -286,7 +317,7 @@ class FirebaseService {
 
   static Future<void> deleteLoan(String id) async {
     try {
-      await _loansRef.doc(id).delete();
+      await _write(_loansRef.doc(id).delete());
     } catch (e) {
       print('Error deleting loan: $e');
       rethrow;
@@ -349,7 +380,7 @@ class FirebaseService {
 
   static Future<void> saveCreditCard(CreditCard card) async {
     try {
-      await _creditCardsRef.doc(card.id).set(card.toJson());
+      await _write(_creditCardsRef.doc(card.id).set(card.toJson()));
     } catch (e) {
       print('Error saving credit card: $e');
       rethrow;
@@ -358,7 +389,7 @@ class FirebaseService {
 
   static Future<void> deleteCreditCard(String id) async {
     try {
-      await _creditCardsRef.doc(id).delete();
+      await _write(_creditCardsRef.doc(id).delete());
     } catch (e) {
       print('Error deleting credit card: $e');
       rethrow;
@@ -440,7 +471,7 @@ class FirebaseService {
 
   static Future<void> savePaymentMethod(PaymentMethod method) async {
     try {
-      await _paymentMethodsRef.doc(method.id).set(method.toJson());
+      await _write(_paymentMethodsRef.doc(method.id).set(method.toJson()));
     } catch (e) {
       print('Error saving payment method: $e');
       rethrow;
@@ -449,7 +480,7 @@ class FirebaseService {
 
   static Future<void> deletePaymentMethod(String id) async {
     try {
-      await _paymentMethodsRef.doc(id).delete();
+      await _write(_paymentMethodsRef.doc(id).delete());
     } catch (e) {
       print('Error deleting payment method: $e');
       rethrow;
@@ -504,7 +535,7 @@ class FirebaseService {
     for (var category in categories) {
       batch.set(_categoriesRef.doc(category.id), category.toJson());
     }
-    await batch.commit();
+    await _write(batch.commit());
   }
 
   static Future<void> saveTransactions(
@@ -514,7 +545,7 @@ class FirebaseService {
     for (var transaction in transactions) {
       batch.set(_transactionsRef.doc(transaction.id), transaction.toJson());
     }
-    await batch.commit();
+    await _write(batch.commit());
   }
 
   static Future<void> saveAccounts(List<Account> accounts) async {
@@ -522,7 +553,7 @@ class FirebaseService {
     for (var account in accounts) {
       batch.set(_accountsRef.doc(account.id), account.toJson());
     }
-    await batch.commit();
+    await _write(batch.commit());
   }
 
   static Future<void> saveLoans(List<Loan> loans) async {
@@ -530,7 +561,7 @@ class FirebaseService {
     for (var loan in loans) {
       batch.set(_loansRef.doc(loan.id), loan.toJson());
     }
-    await batch.commit();
+    await _write(batch.commit());
   }
 
   static Future<void> saveCreditCards(List<CreditCard> cards) async {
@@ -538,7 +569,7 @@ class FirebaseService {
     for (var card in cards) {
       batch.set(_creditCardsRef.doc(card.id), card.toJson());
     }
-    await batch.commit();
+    await _write(batch.commit());
   }
 
   static Future<void> savePaymentMethods(List<PaymentMethod> methods) async {
@@ -546,7 +577,7 @@ class FirebaseService {
     for (var method in methods) {
       batch.set(_paymentMethodsRef.doc(method.id), method.toJson());
     }
-    await batch.commit();
+    await _write(batch.commit());
   }
 
   // User Profile Management
@@ -684,7 +715,7 @@ class FirebaseService {
 
   static Future<void> saveInvestment(models.Investment investment) async {
     try {
-      await _investmentsRef.doc(investment.id).set(investment.toJson());
+      await _write(_investmentsRef.doc(investment.id).set(investment.toJson()));
     } catch (e) {
       print('Error saving investment: $e');
       rethrow;
@@ -693,7 +724,7 @@ class FirebaseService {
 
   static Future<void> deleteInvestment(String id) async {
     try {
-      await _investmentsRef.doc(id).delete();
+      await _write(_investmentsRef.doc(id).delete());
     } catch (e) {
       print('Error deleting investment: $e');
       rethrow;

@@ -5,25 +5,63 @@ import 'package:intl/intl.dart';
 import '../../data/data_manager.dart';
 import '../../models/models.dart';
 import '../../theme/app_colors.dart';
+import '../../utils/copy_item.dart';
 import '../../utils/form_validators.dart';
 import '../../utils/excel_helper.dart';
+import '../../widgets/app_logo.dart';
+import '../../widgets/brand_logo.dart';
+import '../../widgets/bank_field.dart';
+import '../../widgets/bank_groups.dart';
 import '../../widgets/empty_state.dart';
+import '../../widgets/glass_card.dart';
+import '../../widgets/soft_panel.dart';
+import '../../utils/loan_math.dart';
 import '../../utils/money_format.dart';
+import '../../utils/save_once.dart';
+import 'loan_details.dart';
+import 'loan_report_screen.dart';
 
-/// [date] moved on by [months], staying on the last day of a shorter month
-/// (31 Jan + 1 month is 28 Feb, not 3 Mar).
-DateTime _addMonths(DateTime date, int months) {
-  final lastDay = DateTime(date.year, date.month + months + 1, 0);
-  return DateTime(
-    lastDay.year,
-    lastDay.month,
-    date.day < lastDay.day ? date.day : lastDay.day,
-  );
+/// The loan as typed into a form, to show how the money paid splits up.
+Loan _typedLoan({
+  required String principal,
+  required String paid,
+  required String principalPaid,
+  required String emi,
+  required String rate,
+  required String tenure,
+  required String status,
+  List<LoanPayment> history = const [],
+}) {
+  final now = DateTime.now();
+  double number(String text) => double.tryParse(text.trim()) ?? 0;
+  return Loan(
+    id: '',
+    name: '',
+    principalAmount: number(principal),
+    totalPaid: number(paid),
+    principalPaid: double.tryParse(principalPaid.trim()),
+    remainingAmount: 0,
+    emiAmount: number(emi),
+    interestRate: double.tryParse(rate.trim()),
+    tenureMonths: int.tryParse(tenure.trim()) ?? 0,
+    status: status,
+    startDate: now,
+    endDate: now,
+    nextDueDate: now,
+    paymentHistory: history,
+  )..refreshRemaining();
 }
 
-double _remaining(String principal, String paid) {
-  final left = (double.tryParse(principal) ?? 0) - (double.tryParse(paid) ?? 0);
-  return left > 0 ? left : 0;
+String? _validatePrincipalPaid(String? value, String paid, String principal) {
+  final problem = validateOptionalNotNegative(value);
+  final amount = double.tryParse(value?.trim() ?? '');
+  if (problem != null || amount == null) return problem;
+  if (amount > (double.tryParse(paid) ?? 0)) {
+    return "Can't be more than the total paid";
+  }
+  return amount > (double.tryParse(principal) ?? 0)
+      ? "Can't be more than the loan"
+      : null;
 }
 
 /// Ways to order the loans. Month and year are those the loan started in.
@@ -84,6 +122,12 @@ class LoansScreen extends StatefulWidget {
 class _LoansScreenState extends State<LoansScreen> {
   String _statusFilter = 'active';
 
+  /// The bank to show, by its group's key; null for all.
+  String? _bank;
+
+  /// Banks whose loans are folded away.
+  final Set<String> _folded = {};
+
   /// Each tab's order, and whether it's descending.
   final Map<String, (_LoanSort, bool)> _sorting = {
     for (final tab in ['all', 'active', 'closed']) tab: (_LoanSort.year, true),
@@ -114,9 +158,6 @@ class _LoansScreenState extends State<LoansScreen> {
     if (mounted) setState(() => _loans = latest);
   }
 
-  double _progress(Loan loan) =>
-      loan.principal > 0 ? loan.paidAmount / loan.principal : 0;
-
   @override
   Widget build(BuildContext context) {
     final closedTab = _statusFilter == 'closed';
@@ -129,10 +170,16 @@ class _LoansScreenState extends State<LoansScreen> {
       final order = sort.compare(a, b);
       return descending ? -order : order;
     });
+    final banks = BankGroup.of(filtered, (l) => l.lender);
+    // The chosen bank may have no loans in this tab.
+    final chosen = banks.where((b) => b.key == _bank).firstOrNull;
+    if (chosen != null) filtered = chosen.items;
+    final headed =
+        chosen == null && (banks.length > 1 || banks.any((b) => b.hasBank));
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Loans'),
+        title: const LogoTitle('Loans'),
         flexibleSpace: Container(
           decoration: BoxDecoration(gradient: HeaderColors.gradientOf(context)),
         ),
@@ -167,77 +214,14 @@ class _LoansScreenState extends State<LoansScreen> {
                         setState(() => _statusFilter = v.first),
                   ),
                 ),
-                const SizedBox(height: 16),
-                // Summary Cards
-                if (!closedTab)
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _LoanStatCard(
-                          icon: Icons.account_balance_wallet,
-                          label: 'Outstanding',
-                          value: formatMoney(
-                            filtered.fold<double>(
-                              0,
-                              (sum, loan) => sum + loan.remainingAmount,
-                            ),
-                            widget.currency,
-                            decimals: 0,
-                          ),
-                          subtitle: switch (filtered
-                              .where((l) => l.status == 'active')
-                              .length) {
-                            1 => '1 active loan',
-                            final n => '$n active loans',
-                          },
-                          color: Theme.of(context).colorScheme.primary,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: _LoanStatCard(
-                          icon: Icons.receipt_long,
-                          label: 'Total EMI',
-                          value: formatMoney(
-                            filtered
-                                .where((l) => l.status == 'active')
-                                .fold<double>(
-                                  0,
-                                  (sum, loan) => sum + loan.emiAmount,
-                                ),
-                            widget.currency,
-                            decimals: 0,
-                          ),
-                          subtitle: 'per month',
-                          color: AppColors.warning(context),
-                        ),
-                      ),
-                    ],
-                  )
-                else if (filtered.isNotEmpty)
-                  SizedBox(
-                    width: double.infinity,
-                    child: _LoanStatCard(
-                      icon: Icons.account_balance,
-                      label: 'Total Loan Amount Taken',
-                      value: formatMoney(
-                        filtered.fold<double>(
-                          0,
-                          (sum, loan) => sum + loan.principalAmount,
-                        ),
-                        widget.currency,
-                        decimals: 0,
-                      ),
-                      subtitle: filtered.length == 1
-                          ? '1 closed loan'
-                          : '${filtered.length} closed loans',
-                      color: AppColors.income(context),
-                    ),
-                  ),
               ],
             ),
           ),
-          if (filtered.isNotEmpty) _buildSortBar(sort, descending),
+          BankFilterChips(
+            groups: banks,
+            selected: chosen?.key,
+            onChanged: (key) => setState(() => _bank = key),
+          ),
           Expanded(
             child: filtered.isEmpty
                 ? Center(
@@ -251,184 +235,49 @@ class _LoansScreenState extends State<LoansScreen> {
                           : 'Tap + to track EMIs and what is left to pay',
                     ),
                   )
-                : ListView.builder(
-                    padding: const EdgeInsets.only(bottom: 96),
-                    itemCount: filtered.length,
-                    itemBuilder: (context, index) {
-                      final loan = filtered[index];
-                      return Card(
-                        margin: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 8,
-                        ),
-                        child: ListTile(
-                          title: Text(
-                            loan.name,
-                            style: const TextStyle(fontWeight: FontWeight.bold),
-                          ),
-                          subtitle: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const SizedBox(height: 4),
-                              Text(
-                                'Principal: ${formatMoney(loan.principal, widget.currency, decimals: 0)}',
-                              ),
-                              Text(
-                                'Paid: ${formatMoney(loan.paidAmount, widget.currency, decimals: 0)}',
-                                style: TextStyle(
-                                  color: AppColors.income(context),
-                                  fontWeight: FontWeight.w600,
+                : ListView(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
+                    children: [
+                      _summary(filtered),
+                      _buildSortBar(sort, descending),
+                      if (!headed)
+                        for (final l in filtered) SoftPanel(child: _row(l))
+                      else
+                        for (final b in banks)
+                          FoldingPanel(
+                            logo: BrandLogo(
+                              b.hasBank ? Brands.named(b.title) : null,
+                              icon: Icons.account_balance,
+                              color: Theme.of(context).colorScheme.primary,
+                              size: 42,
+                            ),
+                            title: b.title,
+                            caption:
+                                '${b.items.length} loan${b.items.length == 1 ? '' : 's'}',
+                            amount: AmountAndNote(
+                              formatMoney(
+                                b.items.fold(
+                                  0,
+                                  (sum, l) =>
+                                      sum +
+                                      (closedTab
+                                          ? l.principalAmount
+                                          : l.remainingAmount),
                                 ),
+                                widget.currency,
+                                decimals: 0,
                               ),
-                              Text(
-                                'Remaining: ${formatMoney(loan.remainingAmount, widget.currency, decimals: 0)}',
-                                style: TextStyle(
-                                  color: AppColors.warning(context),
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              Text(
-                                'EMI: ${formatMoney(loan.emiAmount, widget.currency, decimals: 0)}/month',
-                              ),
-                              const Divider(height: 12),
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: Text(
-                                      'Start: ${DateFormat('dd MMM yy').format(loan.startDate)}',
-                                      style: const TextStyle(fontSize: 12),
-                                    ),
-                                  ),
-                                  Expanded(
-                                    child: Text(
-                                      'End: ${DateFormat('dd MMM yy').format(loan.endDate)}',
-                                      style: const TextStyle(fontSize: 12),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              if (loan.paymentHistory.isNotEmpty)
-                                Container(
-                                  margin: const EdgeInsets.only(top: 4),
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                    vertical: 4,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    gradient: HeaderColors.gradientOf(context),
-                                    borderRadius: BorderRadius.circular(8),
-                                  ),
-                                  child: Text(
-                                    'Payments: ${loan.paymentsCompleted}/${loan.tenureMonths}',
-                                    style: const TextStyle(
-                                      fontSize: 12,
-                                      color: Colors.white,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  ),
-                                ),
-                              const SizedBox(height: 8),
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
-                                    mainAxisAlignment:
-                                        MainAxisAlignment.spaceBetween,
-                                    children: [
-                                      const Expanded(
-                                        child: Text(
-                                          'Repayment Progress',
-                                          style: TextStyle(
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.w500,
-                                          ),
-                                        ),
-                                      ),
-                                      Text(
-                                        '${(_progress(loan) * 100).toStringAsFixed(1)}%',
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.bold,
-                                          color:
-                                              loan.paidAmount >= loan.principal
-                                              ? AppColors.income(context)
-                                              : Theme.of(
-                                                  context,
-                                                ).colorScheme.primary,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 4),
-                                  ClipRRect(
-                                    borderRadius: BorderRadius.circular(8),
-                                    child: LinearProgressIndicator(
-                                      value: _progress(loan).clamp(0.0, 1.0),
-                                      minHeight: 8,
-                                      backgroundColor: Theme.of(context)
-                                          .colorScheme
-                                          .onSurface
-                                          .withValues(alpha: 0.1),
-                                      valueColor: AlwaysStoppedAnimation<Color>(
-                                        loan.paidAmount >= loan.principal
-                                            ? AppColors.income(context)
-                                            : Theme.of(
-                                                context,
-                                              ).colorScheme.primary,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
+                              note: closedTab ? 'borrowed' : 'left to pay',
+                            ),
+                            open: !_folded.contains(b.key),
+                            onToggle: () => setState(
+                              () => _folded.remove(b.key) || _folded.add(b.key),
+                            ),
+                            rows: () => [
+                              for (final l in b.items) _row(l, headed: true),
                             ],
                           ),
-                          trailing: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 6,
-                            ),
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                colors: loan.status == 'active'
-                                    ? [
-                                        AppColors.income(context),
-                                        AppColors.income(
-                                          context,
-                                        ).withValues(alpha: 0.8),
-                                      ]
-                                    : [
-                                        Theme.of(context).colorScheme.onSurface
-                                            .withValues(alpha: 0.35),
-                                        Theme.of(context).colorScheme.onSurface
-                                            .withValues(alpha: 0.25),
-                                      ],
-                              ),
-                              borderRadius: BorderRadius.circular(20),
-                            ),
-                            child: Text(
-                              loan.status.toUpperCase(),
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 12,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          ),
-                          onTap: () async {
-                            await Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (context) => EditLoanScreen(
-                                  loan: loan,
-                                  currency: widget.currency,
-                                ),
-                              ),
-                            );
-                            await _refresh();
-                          },
-                        ),
-                      );
-                    },
+                    ],
                   ),
           ),
         ],
@@ -449,6 +298,50 @@ class _LoansScreenState extends State<LoansScreen> {
     );
   }
 
+  Widget _row(Loan loan, {bool headed = false}) => LoanRow(
+    loan: loan,
+    currency: widget.currency,
+    showLender: !headed,
+    onTap: () async {
+      if (await openLoan(context, loan, widget.currency)) await _refresh();
+    },
+  );
+
+  /// What is left to pay on the active loans shown, or what the closed ones
+  /// came to.
+  Widget _summary(List<Loan> shown) {
+    String money(double v) => formatMoney(v, widget.currency, decimals: 0);
+    double sum(Iterable<Loan> loans, double Function(Loan) of) =>
+        loans.fold(0.0, (s, l) => s + of(l));
+    String count(int n, String kind) => '$n $kind loan${n == 1 ? '' : 's'}';
+    if (_statusFilter == 'closed') {
+      return GlassCard(
+        label: 'Total borrowed',
+        count: count(shown.length, 'closed'),
+        amount: money(sum(shown, (l) => l.principalAmount)),
+      );
+    }
+    final active = shown.where((l) => l.isActive);
+    final borrowed = sum(active, (l) => l.principalAmount);
+    final repaid = sum(active, (l) => l.principalRepaid);
+    final share = borrowed > 0 ? (repaid / borrowed).clamp(0.0, 1.0) : 0.0;
+    return GlassCard(
+      label: 'Outstanding',
+      count: count(active.length, 'active'),
+      amount: money(sum(shown, (l) => l.remainingAmount)),
+      stats: [
+        ('EMI a month', money(sum(active, (l) => l.emiAmount)), null),
+        ('Borrowed', money(borrowed), null),
+      ],
+      parts: [
+        if (borrowed > 0) ...[
+          (label: 'Repaid', share: share, color: GlassCard.aqua),
+          (label: 'Left', share: 1 - share, color: GlassCard.orange),
+        ],
+      ],
+    );
+  }
+
   Widget _buildSortBar(_LoanSort sort, bool descending) {
     final cs = Theme.of(context).colorScheme;
     final style = TextStyle(
@@ -457,7 +350,7 @@ class _LoansScreenState extends State<LoansScreen> {
       color: cs.primary,
     );
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
+      padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
@@ -553,33 +446,60 @@ class _LoansScreenState extends State<LoansScreen> {
 class AddLoanScreen extends StatefulWidget {
   final String currency;
 
-  const AddLoanScreen({super.key, required this.currency});
+  /// Fills the form in from this one.
+  final Loan? copyFrom;
+
+  const AddLoanScreen({super.key, required this.currency, this.copyFrom});
 
   @override
   State<AddLoanScreen> createState() => _AddLoanScreenState();
 }
 
-class _AddLoanScreenState extends State<AddLoanScreen> {
+class _AddLoanScreenState extends State<AddLoanScreen> with SaveOnce {
   final _formKey = GlobalKey<FormState>();
   final _nameCtrl = TextEditingController();
   final _lenderCtrl = TextEditingController();
   final _principalCtrl = TextEditingController();
   final _emiCtrl = TextEditingController();
   final _paidCtrl = TextEditingController(text: '0');
+  final _principalPaidCtrl = TextEditingController();
   final _tenureCtrl = TextEditingController();
   final _interestRateCtrl = TextEditingController();
   String _status = 'active';
   String _type = 'personal';
   DateTime _startDate = DateTime.now();
 
-  double get _calculatedRemaining =>
-      _remaining(_principalCtrl.text, _paidCtrl.text);
+  @override
+  void initState() {
+    super.initState();
+    final from = widget.copyFrom;
+    if (from == null) return;
+    // Nothing paid yet: the payments belong to the other loan.
+    _nameCtrl.text = from.name;
+    _lenderCtrl.text = from.lender ?? '';
+    _principalCtrl.text = editableNumber(from.principalAmount);
+    _emiCtrl.text = editableNumber(from.emiAmount);
+    _tenureCtrl.text = '${from.tenureMonths}';
+    _interestRateCtrl.text = editableNumber(from.interestRate);
+    _type = from.type ?? 'personal';
+    _startDate = from.startDate;
+  }
+
+  Loan get _typed => _typedLoan(
+    principal: _principalCtrl.text,
+    paid: _paidCtrl.text,
+    principalPaid: _principalPaidCtrl.text,
+    emi: _emiCtrl.text,
+    rate: _interestRateCtrl.text,
+    tenure: _tenureCtrl.text,
+    status: _status,
+  );
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Add Loan'),
+        title: LogoTitle(widget.copyFrom == null ? 'Add Loan' : 'Copy Loan'),
         flexibleSpace: Container(
           decoration: BoxDecoration(gradient: HeaderColors.gradientOf(context)),
         ),
@@ -605,14 +525,13 @@ class _AddLoanScreenState extends State<AddLoanScreen> {
                   context,
                 ).colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
               ),
-              validator: (v) => v?.isEmpty ?? true ? 'Required' : null,
+              validator: (v) => v?.trim().isEmpty ?? true ? 'Required' : null,
             ),
             const SizedBox(height: 16),
-            TextFormField(
+            BankField(
               controller: _lenderCtrl,
               decoration: InputDecoration(
                 labelText: 'Lender / Bank Name',
-                hintText: 'e.g., HDFC Bank, IDFC First Bank',
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
                 ),
@@ -679,6 +598,7 @@ class _AddLoanScreenState extends State<AddLoanScreen> {
             const SizedBox(height: 16),
             TextFormField(
               controller: _emiCtrl,
+              onChanged: (v) => setState(() {}),
               decoration: InputDecoration(
                 labelText: 'EMI Amount',
                 hintText: 'Monthly installment amount',
@@ -698,6 +618,7 @@ class _AddLoanScreenState extends State<AddLoanScreen> {
             const SizedBox(height: 16),
             TextFormField(
               controller: _interestRateCtrl,
+              onChanged: (v) => setState(() {}),
               validator: validateOptionalNotNegative,
               decoration: InputDecoration(
                 labelText: 'Interest Rate (% per annum)',
@@ -718,8 +639,8 @@ class _AddLoanScreenState extends State<AddLoanScreen> {
             TextFormField(
               controller: _paidCtrl,
               decoration: InputDecoration(
-                labelText: 'Paid Amount',
-                hintText: 'Amount already paid',
+                labelText: 'Total Paid So Far',
+                hintText: 'EMIs and extra payments, interest included',
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
                 ),
@@ -735,14 +656,48 @@ class _AddLoanScreenState extends State<AddLoanScreen> {
               onChanged: (v) => setState(() {}),
             ),
             const SizedBox(height: 16),
+            TextFormField(
+              controller: _principalPaidCtrl,
+              validator: (v) => _validatePrincipalPaid(
+                v,
+                _paidCtrl.text,
+                _principalCtrl.text,
+              ),
+              decoration: InputDecoration(
+                labelText: 'Principal Paid (optional)',
+                helperText:
+                    'From your bank statement. Left empty, it is worked out '
+                    'from the rate and EMI.',
+                helperMaxLines: 3,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                prefixText: widget.currency,
+                prefixIcon: const Icon(Icons.pie_chart),
+                filled: true,
+                fillColor: Theme.of(
+                  context,
+                ).colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
+              ),
+              keyboardType: TextInputType.number,
+              onChanged: (v) => setState(() {}),
+            ),
+            const SizedBox(height: 16),
             _InfoRow(
-              label: 'Remaining Amount',
-              value: formatMoney(_calculatedRemaining, widget.currency),
+              label: 'Interest paid',
+              value: formatMoney(_typed.interestPaid, widget.currency),
+              color: AppColors.warning(context),
+            ),
+            const SizedBox(height: 8),
+            _InfoRow(
+              label: 'Principal remaining',
+              value: formatMoney(_typed.remainingAmount, widget.currency),
               color: Theme.of(context).colorScheme.primary,
             ),
             const SizedBox(height: 16),
             TextFormField(
               controller: _tenureCtrl,
+              onChanged: (v) => setState(() {}),
               decoration: InputDecoration(
                 labelText: 'Tenure (Months)',
                 hintText: 'e.g., 60 for 5 years',
@@ -820,7 +775,7 @@ class _AddLoanScreenState extends State<AddLoanScreen> {
           child: SizedBox(
             width: double.infinity,
             child: ElevatedButton(
-              onPressed: _save,
+              onPressed: () => saveOnce(_save),
               style: ElevatedButton.styleFrom(
                 padding: const EdgeInsets.all(16),
               ),
@@ -836,8 +791,7 @@ class _AddLoanScreenState extends State<AddLoanScreen> {
     if (!_formKey.currentState!.validate()) return;
 
     final tenureMonths = int.parse(_tenureCtrl.text);
-    final endDate = _addMonths(_startDate, tenureMonths);
-    final nextPaymentDate = _addMonths(_startDate, 1);
+    final endDate = addMonths(_startDate, tenureMonths);
 
     final loan = Loan(
       id: DateTime.now().millisecondsSinceEpoch.toString(),
@@ -846,7 +800,8 @@ class _AddLoanScreenState extends State<AddLoanScreen> {
       type: _type,
       principalAmount: double.parse(_principalCtrl.text),
       totalPaid: double.parse(_paidCtrl.text),
-      remainingAmount: _calculatedRemaining,
+      principalPaid: double.tryParse(_principalPaidCtrl.text),
+      remainingAmount: _typed.remainingAmount,
       emiAmount: double.parse(_emiCtrl.text),
       interestRate: _interestRateCtrl.text.isEmpty
           ? null
@@ -855,8 +810,18 @@ class _AddLoanScreenState extends State<AddLoanScreen> {
       status: _status,
       startDate: _startDate,
       endDate: endDate,
-      nextDueDate: nextPaymentDate,
-    );
+      nextDueDate: _startDate,
+    )..refreshDueDate();
+
+    if (widget.copyFrom != null &&
+        (await DataManager.getLoans()).any(
+          (o) => loanKey(o) == loanKey(loan),
+        )) {
+      if (mounted) {
+        showSameItem(context, loan.name, 'name, lender, amount or start date');
+      }
+      return;
+    }
 
     await DataManager.saveLoan(loan);
 
@@ -864,7 +829,7 @@ class _AddLoanScreenState extends State<AddLoanScreen> {
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(const SnackBar(content: Text('Loan added successfully')));
-      Navigator.pop(context);
+      Navigator.pop(context, true);
     }
   }
 }
@@ -878,15 +843,15 @@ class EditLoanScreen extends StatefulWidget {
   State<EditLoanScreen> createState() => _EditLoanScreenState();
 }
 
-class _EditLoanScreenState extends State<EditLoanScreen> {
+class _EditLoanScreenState extends State<EditLoanScreen> with SaveOnce {
   final _formKey = GlobalKey<FormState>();
 
-  /// The loan as last saved; recording a payment replaces it.
-  late Loan _loan = widget.loan;
+  Loan get _loan => widget.loan;
   late TextEditingController _nameCtrl;
   late TextEditingController _lenderCtrl;
   late TextEditingController _principalCtrl;
   late TextEditingController _paidCtrl;
+  late TextEditingController _principalPaidCtrl;
   late TextEditingController _emiCtrl;
   late TextEditingController _tenureCtrl;
   late TextEditingController _interestRateCtrl;
@@ -894,10 +859,17 @@ class _EditLoanScreenState extends State<EditLoanScreen> {
   late String _type;
   late DateTime _startDate;
   late DateTime _endDate;
-  late DateTime _nextPaymentDate;
 
-  double get _calculatedRemaining =>
-      _remaining(_principalCtrl.text, _paidCtrl.text);
+  Loan get _typed => _typedLoan(
+    principal: _principalCtrl.text,
+    paid: _paidCtrl.text,
+    principalPaid: _principalPaidCtrl.text,
+    emi: _emiCtrl.text,
+    rate: _interestRateCtrl.text,
+    tenure: _tenureCtrl.text,
+    status: _status,
+    history: _loan.paymentHistory,
+  );
 
   @override
   void initState() {
@@ -909,6 +881,9 @@ class _EditLoanScreenState extends State<EditLoanScreen> {
     );
     _paidCtrl = TextEditingController(
       text: editableNumber(widget.loan.paidAmount),
+    );
+    _principalPaidCtrl = TextEditingController(
+      text: editableNumber(widget.loan.principalPaid),
     );
     _emiCtrl = TextEditingController(
       text: editableNumber(widget.loan.emiAmount),
@@ -923,25 +898,46 @@ class _EditLoanScreenState extends State<EditLoanScreen> {
     _type = widget.loan.type ?? 'personal';
     _startDate = widget.loan.startDate;
     _endDate = widget.loan.endDate;
-    _nextPaymentDate = widget.loan.nextPaymentDate;
   }
 
   void _recalculateEndDate() {
     final tenure = int.tryParse(_tenureCtrl.text) ?? 0;
     if (tenure <= 0) return;
-    _endDate = _addMonths(_startDate, tenure);
+    _endDate = addMonths(_startDate, tenure);
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Edit Loan'),
+        title: const LogoTitle('Edit Loan'),
         flexibleSpace: Container(
           decoration: BoxDecoration(gradient: HeaderColors.gradientOf(context)),
         ),
         actions: [
-          IconButton(icon: const Icon(Icons.delete), onPressed: _delete),
+          IconButton(
+            tooltip: 'Report & calculator',
+            icon: const Icon(Icons.calculate),
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute<void>(
+                builder: (_) =>
+                    LoanReportScreen(loan: _loan, currency: widget.currency),
+              ),
+            ),
+          ),
+          CopyButton(
+            onPressed: () => saveOnce(
+              () => openCopy(
+                context,
+                AddLoanScreen(currency: widget.currency, copyFrom: _loan),
+              ),
+            ),
+          ),
+          IconButton(
+            icon: const Icon(Icons.delete),
+            onPressed: () => saveOnce(_delete),
+          ),
         ],
       ),
       body: Form(
@@ -972,11 +968,10 @@ class _EditLoanScreenState extends State<EditLoanScreen> {
               ),
             ),
             const SizedBox(height: 16),
-            TextFormField(
+            BankField(
               controller: _lenderCtrl,
               decoration: InputDecoration(
                 labelText: 'Lender / Bank Name',
-                hintText: 'e.g., HDFC Bank, IDFC First Bank',
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
                 ),
@@ -1042,6 +1037,7 @@ class _EditLoanScreenState extends State<EditLoanScreen> {
             const SizedBox(height: 16),
             TextFormField(
               controller: _emiCtrl,
+              onChanged: (v) => setState(() {}),
               validator: validateNotNegative,
               decoration: InputDecoration(
                 labelText: 'EMI Amount',
@@ -1060,6 +1056,7 @@ class _EditLoanScreenState extends State<EditLoanScreen> {
             const SizedBox(height: 16),
             TextFormField(
               controller: _interestRateCtrl,
+              onChanged: (v) => setState(() {}),
               validator: validateOptionalNotNegative,
               decoration: InputDecoration(
                 labelText: 'Interest Rate (% per annum)',
@@ -1081,7 +1078,7 @@ class _EditLoanScreenState extends State<EditLoanScreen> {
               controller: _paidCtrl,
               validator: validateNotNegative,
               decoration: InputDecoration(
-                labelText: 'Paid Amount',
+                labelText: 'Total Paid So Far',
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
                 ),
@@ -1096,9 +1093,42 @@ class _EditLoanScreenState extends State<EditLoanScreen> {
               onChanged: (v) => setState(() {}),
             ),
             const SizedBox(height: 16),
+            TextFormField(
+              controller: _principalPaidCtrl,
+              validator: (v) => _validatePrincipalPaid(
+                v,
+                _paidCtrl.text,
+                _principalCtrl.text,
+              ),
+              decoration: InputDecoration(
+                labelText: 'Principal Paid (optional)',
+                helperText:
+                    'From your bank statement. Left empty, it is worked out '
+                    'from the rate and EMI.',
+                helperMaxLines: 3,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                prefixText: widget.currency,
+                prefixIcon: const Icon(Icons.pie_chart),
+                filled: true,
+                fillColor: Theme.of(
+                  context,
+                ).colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
+              ),
+              keyboardType: TextInputType.number,
+              onChanged: (v) => setState(() {}),
+            ),
+            const SizedBox(height: 16),
             _InfoRow(
-              label: 'Remaining Amount',
-              value: formatMoney(_calculatedRemaining, widget.currency),
+              label: 'Interest paid',
+              value: formatMoney(_typed.interestPaid, widget.currency),
+              color: AppColors.warning(context),
+            ),
+            const SizedBox(height: 8),
+            _InfoRow(
+              label: 'Principal remaining',
+              value: formatMoney(_typed.remainingAmount, widget.currency),
               color: Theme.of(context).colorScheme.primary,
             ),
             const SizedBox(height: 16),
@@ -1192,25 +1222,6 @@ class _EditLoanScreenState extends State<EditLoanScreen> {
                   .toList(),
               onChanged: (v) => setState(() => _status = v!),
             ),
-            //const SizedBox(height: 16),
-            // ListTile(
-            //   title: const Text('Next Payment Date'),
-            //   subtitle: Text(DateFormat('dd MMM yyyy').format(_nextPaymentDate)),
-            //   trailing: const Icon(Icons.calendar_today),
-            //   shape: RoundedRectangleBorder(
-            //     borderRadius: BorderRadius.circular(8),
-            //     side: BorderSide(color: Colors.grey.shade400),
-            //   ),
-            //   onTap: () async {
-            //     final date = await showDatePicker(
-            //       context: context,
-            //       initialDate: _nextPaymentDate,
-            //       firstDate: DateTime.now(),
-            //       lastDate: DateTime(2050),
-            //     );
-            //     if (date != null) setState(() => _nextPaymentDate = date);
-            //   },
-            // ),
             const SizedBox(height: 16),
             if (_loan.paymentHistory.isNotEmpty)
               Card(
@@ -1236,8 +1247,9 @@ class _EditLoanScreenState extends State<EditLoanScreen> {
                                 children: [
                                   Text(
                                     DateFormat(
-                                      'dd MMM yy',
-                                    ).format(payment.date),
+                                          'dd MMM yy',
+                                        ).format(payment.date) +
+                                        (payment.isExtra ? ' · Extra' : ''),
                                     style: const TextStyle(fontSize: 12),
                                   ),
                                   Text(
@@ -1270,19 +1282,10 @@ class _EditLoanScreenState extends State<EditLoanScreen> {
                 ),
               ),
             const SizedBox(height: 16),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    icon: const Icon(Icons.add),
-                    label: const Text('Record Payment'),
-                    onPressed: _recordPayment,
-                    style: OutlinedButton.styleFrom(
-                      padding: const EdgeInsets.all(16),
-                    ),
-                  ),
-                ),
-              ],
+            Text(
+              'To record a payment, add it in Transactions and choose this '
+              'loan. Its balance and next EMI date update by themselves.',
+              style: fadedText(context, size: 13),
             ),
           ],
         ),
@@ -1301,7 +1304,7 @@ class _EditLoanScreenState extends State<EditLoanScreen> {
         ),
         child: SafeArea(
           child: ElevatedButton.icon(
-            onPressed: _update,
+            onPressed: () => saveOnce(_update),
             icon: const Icon(Icons.save),
             label: const Text('Update Loan Details'),
             style: ElevatedButton.styleFrom(
@@ -1314,118 +1317,6 @@ class _EditLoanScreenState extends State<EditLoanScreen> {
     );
   }
 
-  Future<void> _recordPayment() async {
-    final amountCtrl = TextEditingController(
-      text: _loan.emiAmount > 0 ? editableNumber(_loan.emiAmount) : '',
-    );
-    final notesCtrl = TextEditingController();
-    final paymentFormKey = GlobalKey<FormState>();
-    DateTime paymentDate = DateTime.now();
-
-    final result = await showDialog<bool>(
-      context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setState) => AlertDialog(
-          title: const Text('Record Payment'),
-          scrollable: true,
-          content: Form(
-            key: paymentFormKey,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextFormField(
-                  controller: amountCtrl,
-                  validator: validateAmount,
-                  decoration: InputDecoration(
-                    labelText: 'Amount',
-                    border: const OutlineInputBorder(),
-                    prefixText: widget.currency,
-                  ),
-                  keyboardType: TextInputType.number,
-                ),
-                const SizedBox(height: 16),
-                ListTile(
-                  title: const Text('Payment Date'),
-                  subtitle: Text(DateFormat('dd MMM yyyy').format(paymentDate)),
-                  trailing: const Icon(Icons.calendar_today),
-                  onTap: () async {
-                    final date = await showDatePicker(
-                      context: context,
-                      initialDate: paymentDate,
-                      firstDate: DateTime(2000),
-                      lastDate: DateTime.now(),
-                    );
-                    if (date != null) setState(() => paymentDate = date);
-                  },
-                ),
-                const SizedBox(height: 16),
-                TextFormField(
-                  controller: notesCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Notes (Optional)',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('Cancel'),
-            ),
-            ElevatedButton(
-              onPressed: () {
-                if (paymentFormKey.currentState!.validate()) {
-                  Navigator.pop(context, true);
-                }
-              },
-              child: const Text('Save'),
-            ),
-          ],
-        ),
-      ),
-    );
-
-    if (result == true && mounted) {
-      final payment = LoanPayment(
-        id: DateTime.now().millisecondsSinceEpoch.toString(),
-        amount: double.parse(amountCtrl.text),
-        date: paymentDate,
-        notes: notesCtrl.text.isNotEmpty ? notesCtrl.text : null,
-      );
-
-      // Saved right away, on top of the stored loan, so the payment is kept
-      // even if the form is closed without pressing Update.
-      final stored =
-          (await DataManager.getLoans())
-              .where((l) => l.id == _loan.id)
-              .firstOrNull ??
-          _loan;
-      final paid = stored.paidAmount + payment.amount;
-      final left = stored.principal - paid;
-      final saved = stored.copyWith(
-        totalPaid: paid,
-        remainingAmount: left > 0 ? left : 0,
-        nextDueDate: _addMonths(stored.nextPaymentDate, 1),
-        paymentHistory: [...stored.paymentHistory, payment],
-      );
-      await DataManager.saveLoan(saved);
-      if (!mounted) return;
-
-      setState(() {
-        _loan = saved;
-        // Other edits still in the form stay as typed.
-        _paidCtrl.text = editableNumber(saved.paidAmount);
-        _nextPaymentDate = saved.nextPaymentDate;
-      });
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Payment recorded successfully')),
-      );
-    }
-  }
-
   Future<void> _update() async {
     if (!_formKey.currentState!.validate()) return;
 
@@ -1436,13 +1327,12 @@ class _EditLoanScreenState extends State<EditLoanScreen> {
       type: _type,
       principalAmount: double.parse(_principalCtrl.text),
       totalPaid: double.parse(_paidCtrl.text),
-      remainingAmount: _calculatedRemaining,
+      remainingAmount: _typed.remainingAmount,
       emiAmount: double.parse(_emiCtrl.text),
       tenureMonths: tenureMonths,
       status: _status,
       startDate: _startDate,
       endDate: _endDate,
-      nextDueDate: _nextPaymentDate,
     );
     // Set directly: copyWith treats null as "unchanged", so a cleared field
     // would silently come back.
@@ -1450,7 +1340,9 @@ class _EditLoanScreenState extends State<EditLoanScreen> {
       ..lender = _lenderCtrl.text.trim().isEmpty
           ? null
           : _lenderCtrl.text.trim()
-      ..interestRate = double.tryParse(_interestRateCtrl.text);
+      ..interestRate = double.tryParse(_interestRateCtrl.text)
+      ..principalPaid = double.tryParse(_principalPaidCtrl.text)
+      ..refreshDueDate();
 
     await DataManager.saveLoan(updated);
 
@@ -1496,89 +1388,7 @@ class _EditLoanScreenState extends State<EditLoanScreen> {
   }
 }
 
-/// Icon + label + big value + subtitle stat card for the Loans list header
-/// (Outstanding / Total EMI) — theme-aware tint instead of a hardcoded
-/// `Colors.orange`/`Colors.blue` pastel card, so it stays legible in dark mode.
-class _LoanStatCard extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final String value;
-  final String subtitle;
-  final Color color;
-
-  const _LoanStatCard({
-    required this.icon,
-    required this.label,
-    required this.value,
-    required this.subtitle,
-    required this.color,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      elevation: 0,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(20),
-        side: BorderSide(color: color.withValues(alpha: 0.25)),
-      ),
-      child: Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.08),
-          borderRadius: BorderRadius.circular(20),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(icon, color: color, size: 20),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    label,
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: color,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.centerLeft,
-              child: Text(
-                value,
-                style: TextStyle(
-                  fontSize: 22,
-                  fontWeight: FontWeight.w800,
-                  color: color,
-                ),
-              ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              subtitle,
-              style: TextStyle(
-                fontSize: 11,
-                color: color.withValues(alpha: 0.8),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// A label/value banner for a derived, read-only figure (remaining amount,
-/// computed end date) inside the add/edit loan forms — a tinted-and-bordered
-/// container rather than a hardcoded `Colors.blue.shade50` card, so it stays
-/// legible in dark mode instead of glowing pastel on a near-black background.
+/// A figure that follows from what is typed in the form.
 class _InfoRow extends StatelessWidget {
   final String label;
   final String value;

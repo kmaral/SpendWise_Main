@@ -42,7 +42,9 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     DataManager.setFirebaseMode(false);
     AppCustomization.current.value = const AppCustomization();
-    AppCustomization.activePeriod.value = PeriodUnit.month;
+    for (final view in AppCustomization.activeViews.values) {
+      view.value = PeriodUnit.month;
+    }
     OnlineStores.custom = [];
   });
 
@@ -53,13 +55,6 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(theme: buildAppTheme(Brightness.light), home: page),
     );
-    await tester.pumpAndSettle();
-  }
-
-  Future<void> switchTo(WidgetTester tester, String from, String to) async {
-    await tester.tap(find.text(from));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text(to).last);
     await tester.pumpAndSettle();
   }
 
@@ -150,7 +145,7 @@ void main() {
       txn('Rent', 500, today, category: 'Rent'),
       txn('Blinkit', 77, lastWeek.start),
     ]);
-    AppCustomization.activePeriod.value = PeriodUnit.week;
+    AppCustomization.activeViews[PeriodArea.dashboard]!.value = PeriodUnit.week;
     await show(tester, const OnlineOrdersScreen(currency: '₹'));
 
     expect(find.text('₹500.00'), findsOneWidget);
@@ -181,6 +176,32 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(AddTransactionScreen), findsOneWidget);
     expect(find.widgetWithText(TextFormField, 'Blinkit'), findsOneWidget);
+  });
+
+  testWidgets('online orders show at once with what is already loaded', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: OnlineOrdersScreen(
+          currency: '₹',
+          transactions: [txn('Zomato', 111, today)],
+        ),
+      ),
+    );
+    // The very first frame.
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.text('₹111.00'), findsOneWidget);
+    await tester.pumpAndSettle();
+  });
+
+  test('a store added later is found in text seen before', () async {
+    final order = txn('Corner Shop', 50, today);
+    expect(OnlineStores.of(order), isNull);
+    final store = await OnlineStores.add('Corner Shop');
+    expect(OnlineStores.of(order), store);
+    await OnlineStores.remove(store);
+    expect(OnlineStores.of(order), isNull);
   });
 
   testWidgets('dashboard switches view and other pages follow', (tester) async {
@@ -223,10 +244,11 @@ void main() {
         .toInt();
     expect(find.text('₹$monthTotal / ₹1,000'), findsOneWidget);
 
-    await switchTo(tester, 'Monthly', 'Daily');
-    expect(find.text('-₹111.00'), findsOneWidget);
+    await tester.tap(find.text('Daily'));
+    await tester.pumpAndSettle();
+    expect(find.text('-₹111'), findsOneWidget);
     // The budget is monthly, so it still counts the whole month.
-    expect(find.text('₹$monthTotal / ₹1,000'), findsOneWidget);
+    expect(find.textContaining('₹$monthTotal of ₹1,000 in '), findsOneWidget);
 
     await show(
       tester,
@@ -239,15 +261,27 @@ void main() {
         ),
       ),
     );
-    expect(find.text('Daily'), findsOneWidget);
-    expect(find.text('Zomato'), findsOneWidget);
-    await tester.tap(find.byTooltip('Previous day'));
+    // The dashboard's choice is its own; the same buttons are here too.
+    expect(find.byTooltip('Previous month'), findsOneWidget);
+    for (final view in ['Daily', 'Weekly', 'Monthly', 'Yearly']) {
+      expect(find.text(view), findsOneWidget, reason: view);
+    }
+    await tester.tap(find.text('Yearly'));
     await tester.pumpAndSettle();
-    expect(find.byTooltip('Back to today'), findsOneWidget);
+    expect(find.byTooltip('Previous year'), findsOneWidget);
+    await tester.tap(find.text('Daily'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Previous day'), findsOneWidget);
+    await tester.tap(find.text('Weekly'));
+    await tester.pumpAndSettle();
+    expect(find.text('Zomato'), findsOneWidget);
+    await tester.tap(find.byTooltip('Previous week'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Back to current week'), findsOneWidget);
   });
 
   testWidgets('reports break a week down by day', (tester) async {
-    AppCustomization.activePeriod.value = PeriodUnit.week;
+    AppCustomization.activeViews[PeriodArea.reports]!.value = PeriodUnit.week;
     await show(
       tester,
       Scaffold(
@@ -263,23 +297,87 @@ void main() {
     );
     expect(find.text('Day by day'), findsOneWidget);
     expect(find.text('-₹300'), findsOneWidget);
-    await switchTo(tester, 'Weekly', 'Daily');
+    await tester.tap(find.text('Yearly'));
+    await tester.pumpAndSettle();
     expect(find.text('Day by day'), findsNothing);
+    await tester.tap(find.text('Daily'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Previous day'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
-  testWidgets('the usual view is saved and applied to open pages', (
+  testWidgets('each page has its own usual view, saved and applied', (
     tester,
   ) async {
+    PeriodUnit active(PeriodArea area) =>
+        AppCustomization.activeViews[area]!.value;
+    List<PeriodUnit> all() => PeriodArea.values.map(active).toList();
+    const day = PeriodUnit.day, week = PeriodUnit.week;
+    const month = PeriodUnit.month, year = PeriodUnit.year;
+
     await show(tester, const Scaffold(body: CustomizationSettings()));
-    await tester.tap(find.text('Weekly'));
+    for (final view in ['Daily', 'Weekly', 'Monthly', 'Yearly']) {
+      expect(find.text(view), findsNWidgets(3), reason: view);
+    }
+    // Dashboard, transactions and reports, from top to bottom.
+    await tester.tap(find.text('Daily').first);
     await tester.pumpAndSettle();
-    expect(AppCustomization.activePeriod.value, PeriodUnit.week);
+    await tester.tap(find.text('Weekly').at(1));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Yearly').last);
+    await tester.pumpAndSettle();
+    expect(all(), [day, week, year]);
+
     // Another choice must not undo a view picked on a page meanwhile.
-    AppCustomization.activePeriod.value = PeriodUnit.day;
+    AppCustomization.activeViews[PeriodArea.reports]!.value = month;
     await tester.tap(find.text('Forest'));
     await tester.pumpAndSettle();
-    expect(AppCustomization.activePeriod.value, PeriodUnit.day);
+    expect(all(), [day, week, month]);
     await AppCustomization.load();
-    expect(AppCustomization.activePeriod.value, PeriodUnit.week);
+    expect(all(), [day, week, year]);
+  });
+
+  test('the one view saved before is kept on every page', () async {
+    for (final unit in PeriodUnit.values) {
+      SharedPreferences.setMockInitialValues({'customPeriod': unit.name});
+      await AppCustomization.load();
+      expect(PeriodArea.values.map(AppCustomization.current.value.viewOf), [
+        unit,
+        unit,
+        unit,
+      ]);
+    }
+  });
+
+  testWidgets('online orders open on the day the dashboard shows', (
+    tester,
+  ) async {
+    AppCustomization.activeViews[PeriodArea.dashboard]!.value = PeriodUnit.day;
+    await show(
+      tester,
+      Scaffold(
+        body: DashboardScreen(
+          transactions: [txn('Zomato', 111, today)],
+          categories: const [],
+          paymentMethods: const [],
+          creditCards: const [],
+          loans: const [],
+          accounts: const [],
+          investments: const [],
+          currency: '₹',
+        ),
+      ),
+    );
+    await tester.tap(find.text('Online Orders'));
+    await tester.pumpAndSettle();
+    expect(find.byType(OnlineOrdersScreen), findsOneWidget);
+    expect(find.byTooltip('Previous day'), findsOneWidget);
+    await tester.tap(find.byTooltip('Previous day'));
+    await tester.pumpAndSettle();
+    // Only for this visit; reports keep their own view.
+    expect(
+      AppCustomization.activeViews[PeriodArea.reports]!.value,
+      PeriodUnit.month,
+    );
   });
 }

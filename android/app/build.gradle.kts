@@ -40,6 +40,15 @@ android {
     }
 }
 
+// `flutter build apk --split-per-abi` adds 2000 to the arm64 release's version
+// code. Debug builds get the same number, so they install over that release
+// without a downgrade error (and without uninstalling, which erases app data).
+androidComponents {
+    onVariants(selector().withBuildType("debug")) { variant ->
+        variant.outputs.forEach { it.versionCode.set(2000 + flutter.versionCode) }
+    }
+}
+
 flutter {
     source = "../.."
 }

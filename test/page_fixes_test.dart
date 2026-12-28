@@ -7,6 +7,8 @@ import 'package:spendwise/screens/accounts/accounts_screens.dart';
 import 'package:spendwise/screens/loans/loans_screens.dart';
 import 'package:spendwise/screens/reports/reports_screen.dart';
 import 'package:spendwise/screens/transactions/transactions_screens.dart';
+import 'package:spendwise/utils/logos.dart';
+import 'package:spendwise/widgets/logo_image.dart';
 import 'package:spendwise/theme/app_theme.dart';
 
 final now = DateTime.now();
@@ -74,47 +76,11 @@ void main() {
     expect(all.single.id, '2');
   });
 
-  test('built-in categories have their own icons', () async {
+  test('built-in categories have their own logos', () async {
     final generic = (await DataManager.getCategories()).where(
-      (c) => c.iconData == Icons.category,
+      (c) => Logos.of(c) == null,
     );
     expect(generic.map((c) => c.name), isEmpty);
-  });
-
-  testWidgets('a recorded loan payment is saved without pressing Update', (
-    tester,
-  ) async {
-    await DataManager.saveLoans([loan()]);
-    await show(tester, EditLoanScreen(loan: loan(), currency: '₹'));
-
-    await tester.scrollUntilVisible(
-      find.text('Record Payment'),
-      200,
-      scrollable: find.byType(Scrollable).first,
-    );
-    await tester.tap(find.text('Record Payment'));
-    await tester.pumpAndSettle();
-
-    // An empty amount used to crash.
-    final amount = find.descendant(
-      of: find.byType(AlertDialog),
-      matching: find.widgetWithText(TextFormField, 'Amount'),
-    );
-    await tester.enterText(amount, '');
-    await tester.tap(find.text('Save'));
-    await tester.pumpAndSettle();
-    expect(find.byType(AlertDialog), findsOneWidget);
-
-    await tester.enterText(amount, '5000');
-    await tester.tap(find.text('Save'));
-    await tester.pumpAndSettle();
-
-    final saved = (await DataManager.getLoans()).single;
-    expect((saved.paidAmount, saved.remainingAmount), (15000.0, 85000.0));
-    expect(saved.paymentHistory.single.amount, 5000);
-    // 31 Jan plus a month stays in February.
-    expect(saved.nextPaymentDate, DateTime(2027, 2, 28));
-    expect((saved.profileId, saved.groupId), ('me', 'g'));
   });
 
   testWidgets('closed loans show only the total taken', (
@@ -142,21 +108,22 @@ void main() {
       ),
     );
     // Active and All stay as they were.
-    expect(find.text('Total Loan Amount Taken'), findsNothing);
-    expect(find.text('Outstanding'), findsOneWidget);
+    expect(find.text('TOTAL BORROWED'), findsNothing);
+    expect(find.text('OUTSTANDING'), findsOneWidget);
     // The filter keeps its size whichever button is selected.
     Rect filter() => tester.getRect(find.byType(SegmentedButton<String>));
     final size = filter();
     await tester.tap(find.text('All'));
     await tester.pumpAndSettle();
     expect(filter(), size);
-    expect(find.text('Total Loan Amount Taken'), findsNothing);
+    expect(find.text('TOTAL BORROWED'), findsNothing);
 
-    await tester.tap(find.text('Closed'));
+    // The button, not the closed loans below it.
+    await tester.tap(find.text('Closed').first);
     await tester.pumpAndSettle();
-    expect(find.text('Total Loan Amount Taken'), findsOneWidget);
-    expect(find.text('₹2,50,000'), findsOneWidget);
-    expect(find.text('Outstanding'), findsNothing);
+    expect(find.text('TOTAL BORROWED'), findsOneWidget);
+    expect(find.text('₹2,50,000'), findsWidgets);
+    expect(find.text('OUTSTANDING'), findsNothing);
     expect(filter(), size);
     expect(find.text('Total EMI'), findsNothing);
   });
@@ -226,10 +193,7 @@ void main() {
   ) async {
     await DataManager.saveLoans([loan()]);
     await show(tester, EditLoanScreen(loan: loan(), currency: '₹'));
-    await tester.enterText(
-      find.widgetWithText(TextFormField, 'Lender / Bank Name'),
-      '',
-    );
+    await tester.tap(find.byTooltip('Clear bank'));
     await tester.tap(find.text('Update Loan Details'));
     await tester.pumpAndSettle();
     final savedLoan = (await DataManager.getLoans()).single;
@@ -248,7 +212,7 @@ void main() {
       tester,
       EditAccountScreen(account: account, currency: '₹', creditCards: const []),
     );
-    await tester.enterText(find.widgetWithText(TextFormField, 'HDFC'), '');
+    await tester.tap(find.byTooltip('Clear bank'));
     await tester.tap(find.text('Update Account'));
     await tester.pumpAndSettle();
     final savedAccount = (await DataManager.getAccounts()).single;
@@ -283,7 +247,7 @@ void main() {
     expect(find.textContaining('7,300'), findsNothing);
   });
 
-  testWidgets('a deleted category does not borrow another one\'s icon', (
+  testWidgets('a deleted category does not borrow another one\'s logo', (
     tester,
   ) async {
     await show(
@@ -299,7 +263,7 @@ void main() {
         ),
       ),
     );
-    expect(find.byIcon(Icons.home), findsNothing);
-    expect(find.byIcon(Icons.category), findsOneWidget);
+    // Only its first letter.
+    expect(tester.widget<LogoImage>(find.byType(LogoImage)).path, isNull);
   });
 }

@@ -9,7 +9,13 @@ import '../../services/sms_reader_service.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/money_format.dart';
 import '../../utils/uncategorized.dart';
+import '../../utils/online_orders.dart';
+import '../../widgets/online_store.dart';
+import '../../widgets/app_logo.dart';
+import '../../widgets/brand_logo.dart';
 import '../../widgets/empty_state.dart';
+import '../../widgets/soft_panel.dart';
+import '../transactions/transaction_details.dart';
 import 'category_picker_sheet.dart';
 
 /// Sorts transactions that were imported without a category. They're grouped
@@ -30,8 +36,12 @@ class _UncategorizedScreenState extends State<UncategorizedScreen> {
   List<Transaction> _transactions = [];
   List<Category> _categories = [];
 
-  /// Account and card names by the id used in [Transaction.accountId].
-  Map<String, String> _accountNames = {};
+  MoneySources _sources = const MoneySources(
+    accounts: [],
+    cards: [],
+    loans: [],
+    methods: [],
+  );
 
   /// Original bank messages by transaction id.
   Map<String, String> _messages = {};
@@ -40,39 +50,60 @@ class _UncategorizedScreenState extends State<UncategorizedScreen> {
   /// Ids of the ticked transactions.
   final Set<String> _selected = {};
 
+  /// Groups showing each of their transactions, by [_keyOf].
+  final Set<String> _unfolded = {};
+  static String _keyOf(UncategorizedGroup g) =>
+      '${g.type}|${g.name.toLowerCase()}|${g.transactions.last.id}';
+
   @override
   void initState() {
     super.initState();
     _load();
   }
 
-  Future<void> _load() async {
+  /// With [quietly], what is shown stays until the latest is there.
+  Future<void> _load({bool quietly = false}) async {
     setState(() {
-      _loading = true;
+      _loading = !quietly;
       _failed = false;
     });
     try {
-      final (transactions, categories, accounts, cards, messages) = await (
+      final (
+        transactions,
+        categories,
+        accounts,
+        cards,
+        loans,
+        methods,
+        messages,
+      ) = await (
         DataManager.getTransactions(),
         DataManager.getCategories(),
         DataManager.getAccounts(),
         DataManager.getCreditCards(),
+        DataManager.getLoans(),
+        DataManager.getPaymentMethods(),
         MessageImportService.messageTexts(),
       ).wait;
       if (!mounted) return;
+      // Firestore reads come back empty when they fail.
+      if (quietly && transactions.isEmpty && DataManager.usesFirebase) return;
       setState(() {
         _transactions = transactions.where(needsCategory).toList();
+        _selected.retainAll({for (final t in _transactions) t.id});
         _categories = categories;
-        _accountNames = {
-          for (final a in accounts) a.id: a.name,
-          for (final c in cards) 'card_${c.id}': c.name,
-        };
-        _messages = messages;
+        _sources = MoneySources(
+          accounts: accounts,
+          cards: cards,
+          loans: loans,
+          methods: methods,
+        );
+        _messages = {..._messages, ...messages};
         _showTypeWithWork();
       });
-      _findMissingMessages();
+      if (!quietly) _findMissingMessages();
     } catch (_) {
-      if (mounted) setState(() => _failed = true);
+      if (mounted && !quietly) setState(() => _failed = true);
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -91,9 +122,7 @@ class _UncategorizedScreenState extends State<UncategorizedScreen> {
           if (t.id.startsWith('sms_') && !_messages.containsKey(t.id))
             t.id: t.date,
       };
-      if (missing.isEmpty ||
-          await MessageImportSettings.smsEnabled() == false ||
-          !await SmsReaderService.hasPermission()) {
+      if (missing.isEmpty || !await MessageImportSettings.refreshSms()) {
         return;
       }
       final oldest = missing.values.reduce((a, b) => a.isBefore(b) ? a : b);
@@ -114,7 +143,7 @@ class _UncategorizedScreenState extends State<UncategorizedScreen> {
     name: t.description.trim().isEmpty ? 'Payment' : t.description,
     amount: t.amount,
     date: t.date,
-    account: _accountNames[t.accountId],
+    account: _sources.of(t.accountId)?.name,
     message: _messages[t.id] ?? t.notes,
   );
 
@@ -135,12 +164,32 @@ class _UncategorizedScreenState extends State<UncategorizedScreen> {
       ..showSnackBar(SnackBar(content: Text(text), action: action));
   }
 
+  /// Shows everything about [t], to check it, change it or sort it.
+  Future<void> _open(Transaction t, {String? suggestion}) async {
+    final changed = await openTransaction(
+      context,
+      t,
+      category: Category(
+        id: '',
+        name: t.category,
+        icon: 'Category',
+        color: '#607D8B',
+      ),
+      categories: _categories,
+      sources: _sources,
+      currency: widget.currency,
+      message: _messages[t.id],
+      chooseCategory: () => _choose([t], suggestion: suggestion),
+    );
+    if (changed && mounted) await _load(quietly: true);
+  }
+
   Future<void> _choose(List<Transaction> items, {String? suggestion}) async {
     final missing = _existing(suggestion) == null ? suggestion : null;
     final choice = await showCategoryPicker(
       context,
       type: _type,
-      categories: _categories.where((c) => c.type == _type).toList(),
+      categories: _categories.where((c) => c.isFor(_type)).toList(),
       missing: missing,
       selected: _existing(suggestion)?.name,
       currency: widget.currency,
@@ -249,7 +298,7 @@ class _UncategorizedScreenState extends State<UncategorizedScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Choose categories'),
+        title: const LogoTitle('Choose categories'),
         flexibleSpace: Container(
           decoration: BoxDecoration(gradient: HeaderColors.gradientOf(context)),
         ),
@@ -337,7 +386,7 @@ class _UncategorizedScreenState extends State<UncategorizedScreen> {
           const SizedBox(height: 12),
         ],
         Text(
-          'Tap a name to choose its category. Tick several to sort them '
+          'Tap a payment to check or edit it. Tick several to sort them '
           'together.',
           style: TextStyle(
             fontSize: 13,
@@ -374,26 +423,56 @@ class _UncategorizedScreenState extends State<UncategorizedScreen> {
     );
   }
 
+  Widget _logoOf(Transaction t, {double size = 36}) {
+    final cs = Theme.of(context).colorScheme;
+    if (OnlineStores.of(t) case final store?) {
+      return StoreLogo(store, size: size);
+    }
+    return BrandLogo(
+      _sources.of(t.accountId)?.brand,
+      icon: t.type == 'income' ? Icons.south_west : Icons.north_east,
+      color: t.type == 'income' ? AppColors.income(context) : cs.primary,
+      size: size,
+    );
+  }
+
   Widget _buildGroup(UncategorizedGroup g) {
     final cs = Theme.of(context).colorScheme;
-    final muted = cs.onSurface.withValues(alpha: 0.6);
     final items = g.transactions;
+    final single = items.length == 1 ? items.single : null;
+    final key = _keyOf(g);
+    final unfolded = single == null && _unfolded.contains(key);
     final ticked = items.where((t) => _selected.contains(t.id)).length;
     final all = ticked == items.length;
     final suggested = _existing(g.suggestion);
-    final date = DateFormat('d MMM yyyy');
+    String about(Transaction t) => [
+      DateFormat('d MMM yyyy').format(t.date),
+      ?_sources.of(t.accountId)?.name,
+    ].join(' · ');
+    Widget amount(double value) => Text(
+      formatMoney(value, widget.currency),
+      style: TextStyle(
+        fontWeight: FontWeight.w700,
+        color: g.type == 'income' ? AppColors.income(context) : null,
+      ),
+    );
+    Widget arrow(IconData icon) =>
+        Icon(icon, size: 20, color: cs.onSurface.withValues(alpha: 0.45));
 
     return Card(
-      key: ValueKey('${g.type}|${items.last.id}'),
+      key: ValueKey(key),
       margin: const EdgeInsets.only(bottom: 10),
       elevation: 0,
       clipBehavior: Clip.antiAlias,
-      color: ticked > 0 ? cs.primaryContainer.withValues(alpha: 0.5) : null,
+      color: ticked > 0
+          ? Color.alphaBlend(
+              cs.primary.withValues(alpha: 0.1),
+              cs.surfaceContainerHighest,
+            )
+          : cs.surfaceContainerHighest,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(18),
-        side: BorderSide(
-          color: ticked > 0 ? cs.primary : cs.outline.withValues(alpha: 0.2),
-        ),
+        borderRadius: BorderRadius.circular(22),
+        side: BorderSide(color: ticked > 0 ? cs.primary : Colors.transparent),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -401,9 +480,13 @@ class _UncategorizedScreenState extends State<UncategorizedScreen> {
           InkWell(
             onTap: _saving
                 ? null
-                : () => _choose(items, suggestion: g.suggestion),
+                : single != null
+                ? () => _open(single, suggestion: g.suggestion)
+                : () => setState(
+                    () => _unfolded.remove(key) || _unfolded.add(key),
+                  ),
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(4, 8, 14, 8),
+              padding: const EdgeInsets.fromLTRB(4, 10, 10, 4),
               child: Row(
                 children: [
                   Checkbox(
@@ -415,6 +498,8 @@ class _UncategorizedScreenState extends State<UncategorizedScreen> {
                         : null,
                     onChanged: _saving ? null : (_) => _toggle(items, !all),
                   ),
+                  _logoOf(items.first),
+                  const SizedBox(width: 12),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -427,86 +512,102 @@ class _UncategorizedScreenState extends State<UncategorizedScreen> {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          items.length == 1
-                              ? date.format(items.single.date)
+                          single != null
+                              ? about(single)
                               : '${items.length} transactions',
-                          style: TextStyle(fontSize: 12, color: muted),
+                          style: fadedText(context),
                         ),
-                        if (items.length == 1 &&
-                            _messages[items.single.id] != null) ...[
+                        if (_messages[single?.id] case final message?) ...[
                           const SizedBox(height: 4),
                           Text(
-                            _messages[items.single.id]!,
+                            message,
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 12, color: muted),
+                            style: fadedText(context),
                           ),
                         ],
                       ],
                     ),
                   ),
                   const SizedBox(width: 8),
-                  Text(
-                    formatMoney(g.total, widget.currency),
-                    style: TextStyle(
-                      fontWeight: FontWeight.w800,
-                      color: g.type == 'income'
-                          ? AppColors.income(context)
-                          : AppColors.expense(context),
-                    ),
+                  amount(g.total),
+                  const SizedBox(width: 4),
+                  arrow(
+                    single != null
+                        ? Icons.chevron_right
+                        : unfolded
+                        ? Icons.expand_less
+                        : Icons.expand_more,
                   ),
                 ],
               ),
             ),
           ),
-          if (g.suggestion != null)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(52, 0, 14, 8),
-              child: ActionChip(
-                visualDensity: VisualDensity.compact,
-                avatar: Icon(
-                  suggested?.iconData ?? Icons.add,
-                  size: 16,
-                  color: suggested?.colorData ?? cs.primary,
-                ),
-                label: Text(
-                  suggested?.name ?? 'Add "${g.suggestion}"',
-                  overflow: TextOverflow.ellipsis,
-                ),
-                onPressed: _saving
+          if (unfolded)
+            for (final t in items)
+              InkWell(
+                onTap: _saving
                     ? null
-                    : () => suggested != null
-                          ? _save({suggested.name: items})
-                          : _choose(items, suggestion: g.suggestion),
-              ),
-            ),
-          if (items.length > 1)
-            ExpansionTile(
-              dense: true,
-              shape: const Border(),
-              tilePadding: const EdgeInsets.fromLTRB(52, 0, 14, 0),
-              title: Text(
-                'Choose one by one',
-                style: TextStyle(fontSize: 12, color: muted),
-              ),
-              children: [
-                for (final t in items)
-                  ListTile(
-                    dense: true,
-                    contentPadding: const EdgeInsets.fromLTRB(52, 0, 14, 0),
-                    title: Text(
-                      DateFormat('d MMM yyyy, hh:mm a').format(t.date),
-                    ),
-                    trailing: Text(
-                      formatMoney(t.amount, widget.currency),
-                      style: const TextStyle(fontWeight: FontWeight.w700),
-                    ),
-                    onTap: _saving
-                        ? null
-                        : () => _choose([t], suggestion: g.suggestion),
+                    : () => _open(t, suggestion: g.suggestion),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(100, 10, 10, 10),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          about(t),
+                          style: fadedText(context, size: 13),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      amount(t.amount),
+                      const SizedBox(width: 4),
+                      arrow(Icons.chevron_right),
+                    ],
                   ),
+                ),
+              ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(52, 0, 14, 8),
+            child: Wrap(
+              spacing: 8,
+              children: [
+                if (g.suggestion != null)
+                  ActionChip(
+                    visualDensity: VisualDensity.compact,
+                    avatar: suggested == null
+                        ? Icon(Icons.add, size: 16, color: cs.primary)
+                        : CategoryLogo.small(suggested),
+                    label: Text(
+                      suggested?.name ?? 'Add "${g.suggestion}"',
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    onPressed: _saving
+                        ? null
+                        : () => suggested != null
+                              ? _save({suggested.name: items})
+                              : _choose(items, suggestion: g.suggestion),
+                  ),
+                ActionChip(
+                  visualDensity: VisualDensity.compact,
+                  avatar: Icon(
+                    Icons.sell_outlined,
+                    size: 16,
+                    color: cs.primary,
+                  ),
+                  label: Text(
+                    single != null
+                        ? 'Choose category'
+                        : 'Choose category for all ${items.length}',
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  onPressed: _saving
+                      ? null
+                      : () => _choose(items, suggestion: g.suggestion),
+                ),
               ],
             ),
+          ),
         ],
       ),
     );

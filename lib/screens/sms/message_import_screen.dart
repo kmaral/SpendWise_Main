@@ -5,22 +5,29 @@ import 'package:permission_handler/permission_handler.dart';
 
 import '../../data/data_manager.dart';
 import '../../models/models.dart';
-import '../../services/gmail_reader_service.dart';
+
 import '../../services/message_import_service.dart';
+import '../../services/sms_auto_sync.dart';
 import '../../services/sms_reader_service.dart';
 import '../../services/transaction_message_parser.dart';
 import '../../theme/app_colors.dart';
+import '../../widgets/app_logo.dart';
+import '../../widgets/brand_logo.dart';
 import '../../widgets/app_bottom_sheet.dart';
 import '../../widgets/empty_state.dart';
+import '../../widgets/glass_card.dart';
+import '../../widgets/online_store.dart';
 import '../../utils/money_format.dart';
+import '../../utils/online_orders.dart';
 import '../../utils/period.dart';
 import '../../utils/uncategorized.dart';
 import '../../widgets/month_year_picker.dart';
 import '../../widgets/needs_category_banner.dart';
 import '../categories/category_picker_sheet.dart';
 import '../categories/uncategorized_screen.dart';
+import '../settings/message_import_settings_card.dart' show syncedWhen;
 
-/// Finds transactions in SMS and Gmail and adds the ones the user confirms.
+/// Finds transactions in SMS and adds the ones the user confirms.
 /// Nothing is saved until they tap "Add".
 class MessageImportScreen extends StatefulWidget {
   final String currency;
@@ -42,14 +49,25 @@ class _MessageImportScreenState extends State<MessageImportScreen>
   int _scanId = 0;
 
   bool _smsReady = false;
-  bool _emailReady = false;
-  int _smsFound = 0;
-  int _emailFound = 0;
+
   String? _smsError;
-  String? _emailError;
-  bool _emailTruncated = false;
+
+  /// Up to when, and from when, the SMS on show were read.
+  DateTime _scannedAt = DateTime.now();
+  DateTime? _scannedFrom;
 
   List<ImportCandidate> _candidates = [];
+
+  /// Those most likely in the app already are kept out of the way.
+  bool _showAdded = false;
+  List<ImportCandidate> get _new => [
+    for (final c in _candidates)
+      if (!c.possibleDuplicate) c,
+  ];
+  List<ImportCandidate> get _probablyAdded => [
+    for (final c in _candidates)
+      if (c.possibleDuplicate) c,
+  ];
   final Set<ImportCandidate> _selected = {};
   List<Category> _categories = [];
   List<Account> _accounts = [];
@@ -86,10 +104,8 @@ class _MessageImportScreenState extends State<MessageImportScreen>
     if (SmsReaderService.isSupported &&
         sms != false &&
         !await SmsReaderService.hasPermission()) {
-      final access = await SmsReaderService.requestPermission();
-      if (access == SmsAccess.granted) {
-        await MessageImportSettings.setSmsEnabled(true);
-      }
+      // Scanning saves the choice if it was given.
+      await SmsReaderService.requestPermission();
     }
     await _scan();
   }
@@ -245,15 +261,13 @@ class _MessageImportScreenState extends State<MessageImportScreen>
     _countNeedCategory();
     setState(() {
       _scanning = true;
-      _smsError = _emailError = null;
+      _smsError = null;
     });
 
-    final smsReady =
-        await MessageImportSettings.smsEnabled() != false &&
-        await SmsReaderService.hasPermission();
-    final emailOn = await MessageImportSettings.emailEnabled();
+    final smsReady = await MessageImportSettings.refreshSms();
 
     final dates = _dates;
+    final scannedAt = DateTime.now();
     final from = dates?.start ?? _month.start;
     // The last chosen day counts in full.
     final to = dates == null
@@ -270,23 +284,10 @@ class _MessageImportScreenState extends State<MessageImportScreen>
       }
     }
 
-    Future<GmailResult?> readEmail() async {
-      if (!emailOn) return null;
-      try {
-        return await GmailReaderService.read(from: from, to: to);
-      } catch (e) {
-        _emailError = e is GmailException
-            ? e.message
-            : "Couldn't reach Gmail. Check your connection.";
-        return null;
-      }
-    }
-
     try {
-      final (sms, email) = await (readSms(), readEmail()).wait;
-      final emails = email?.messages ?? const <ParsedMessage>[];
+      final sms = await readSms();
       final (candidates, categories, accounts, cards) = await (
-        MessageImportService.buildCandidates([...sms, ...emails]),
+        MessageImportService.buildCandidates(sms),
         DataManager.getCategories(),
         DataManager.getAccounts(),
         DataManager.getCreditCards(),
@@ -294,16 +295,18 @@ class _MessageImportScreenState extends State<MessageImportScreen>
       if (!mounted || scanId != _scanId) return;
       setState(() {
         _smsReady = smsReady;
-        _emailReady = emailOn && (email != null || _emailError != null);
-        _smsFound = sms.length;
-        _emailFound = emails.length;
-        _emailTruncated = email?.truncated ?? false;
+
+        _scannedAt = scannedAt;
+        _scannedFrom = smsReady && _smsError == null && to.isAfter(scannedAt)
+            ? from
+            : null;
         _candidates = candidates;
         _categories = categories;
         _accounts = accounts;
         _cards = cards;
         _selected.clear();
       });
+      await _markSynced();
     } catch (e) {
       if (mounted && scanId == _scanId) {
         _showMessage("Couldn't load your transactions. Please try again.");
@@ -313,6 +316,13 @@ class _MessageImportScreenState extends State<MessageImportScreen>
     }
   }
 
+  /// With nothing new left up to now, the daily sync needn't look again.
+  Future<void> _markSynced() async {
+    final from = _scannedFrom;
+    if (from == null || _new.isNotEmpty) return;
+    await SmsAutoSync.markSynced(from: from, now: _scannedAt);
+  }
+
   void _showMessage(String text, {SnackBarAction? action}) {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
@@ -320,25 +330,13 @@ class _MessageImportScreenState extends State<MessageImportScreen>
   }
 
   Future<void> _allowSms() async {
-    final access = await SmsReaderService.requestPermission();
+    final access = await MessageImportSettings.allowSms();
     if (!mounted) return;
     if (access == SmsAccess.granted) {
-      await MessageImportSettings.setSmsEnabled(true);
       await _scan();
     } else if (access == SmsAccess.permanentlyDenied) {
       _openedSettings = true;
-      await MessageImportSettings.setSmsEnabled(true);
       await openAppSettings();
-    }
-  }
-
-  Future<void> _connectEmail() async {
-    try {
-      if (!await GmailReaderService.connect()) return;
-      await MessageImportSettings.setEmailEnabled(true);
-      await _scan();
-    } on GmailException catch (e) {
-      if (mounted) _showMessage(e.message);
     }
   }
 
@@ -383,7 +381,7 @@ class _MessageImportScreenState extends State<MessageImportScreen>
     final choice = await showCategoryPicker(
       context,
       type: c.type,
-      categories: _categories.where((x) => x.type == c.type).toList(),
+      categories: _categories.where((x) => x.isFor(c.type)).toList(),
       missing: missing,
       selected: c.category,
       currency: widget.currency,
@@ -471,6 +469,7 @@ class _MessageImportScreenState extends State<MessageImportScreen>
         _candidates.removeWhere(chosen.contains);
         _selected.clear();
       });
+      await _markSynced();
       await _countNeedCategory();
       if (!mounted) return;
       final unsorted = result.added == 0
@@ -502,9 +501,10 @@ class _MessageImportScreenState extends State<MessageImportScreen>
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final fresh = _new, added = _probablyAdded;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Import transactions'),
+        title: const LogoTitle('Import transactions'),
         flexibleSpace: Container(
           decoration: BoxDecoration(gradient: HeaderColors.gradientOf(context)),
         ),
@@ -518,8 +518,6 @@ class _MessageImportScreenState extends State<MessageImportScreen>
                 _buildRangePicker(cs),
                 const SizedBox(height: 8),
                 _buildSmsTile(),
-                const SizedBox(height: 8),
-                _buildEmailTile(),
                 NeedsCategoryBanner(
                   count: _needCategory,
                   currency: widget.currency,
@@ -534,32 +532,70 @@ class _MessageImportScreenState extends State<MessageImportScreen>
               hasScrollBody: false,
               child: Center(child: CircularProgressIndicator()),
             )
-          else if (_candidates.isEmpty)
-            SliverToBoxAdapter(
-              child: EmptyState(
-                icon: Icons.mark_email_read_outlined,
-                title: _smsReady || _emailReady
-                    ? 'Nothing new to add'
-                    : 'Allow SMS or connect Gmail',
-                subtitle: _smsReady || _emailReady
-                    ? 'No new transactions $_rangeText'
-                    : 'Bank alerts are read on this phone. You choose what '
-                          'gets added.',
-              ),
-            )
           else ...[
-            SliverToBoxAdapter(child: _buildListHeader(cs)),
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-              sliver: SliverList.builder(
-                itemCount: _candidates.length,
-                itemBuilder: (_, i) => _buildCandidate(_candidates[i]),
+            if (fresh.isEmpty)
+              SliverToBoxAdapter(
+                child: EmptyState(
+                  icon: _smsReady
+                      ? Icons.check_circle_outline
+                      : Icons.sms_outlined,
+                  title: _smsReady ? 'All synced' : 'Allow SMS',
+                  subtitle: _smsReady
+                      ? 'No new transactions $_rangeText'
+                      : 'Bank alerts are read on this phone. New ones are '
+                            'added once a day.',
+                ),
+              )
+            else ...[
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                sliver: SliverToBoxAdapter(child: _summary(fresh)),
               ),
-            ),
+              SliverToBoxAdapter(child: _buildListHeader(cs, fresh)),
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                sliver: SliverList.builder(
+                  itemCount: fresh.length,
+                  itemBuilder: (_, i) => _buildCandidate(fresh[i]),
+                ),
+              ),
+            ],
+            if (added.isNotEmpty) ...[
+              SliverToBoxAdapter(
+                child: ListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 20),
+                  title: Text(
+                    'Probably already added (${added.length})',
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: const Text(
+                    'Same amount and day as one you have',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                  trailing: Icon(
+                    _showAdded ? Icons.expand_less : Icons.expand_more,
+                  ),
+                  onTap: () => setState(() {
+                    _showAdded = !_showAdded;
+                    // Nothing gets added that isn't on show.
+                    if (!_showAdded) _selected.removeAll(added);
+                  }),
+                ),
+              ),
+              if (_showAdded)
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                  sliver: SliverList.builder(
+                    itemCount: added.length,
+                    itemBuilder: (_, i) => _buildCandidate(added[i]),
+                  ),
+                ),
+            ],
           ],
         ],
       ),
-      bottomNavigationBar: _candidates.isEmpty || _scanning
+      bottomNavigationBar:
+          _scanning || (fresh.isEmpty && (added.isEmpty || !_showAdded))
           ? null
           : SafeArea(
               child: Padding(
@@ -607,6 +643,48 @@ class _MessageImportScreenState extends State<MessageImportScreen>
     );
   }
 
+  /// What the new messages come to.
+  Widget _summary(List<ImportCandidate> fresh) {
+    double sum(String type) =>
+        fresh.where((c) => c.type == type).fold(0.0, (s, c) => s + c.amount);
+    return GlassCard(
+      label: 'Found in SMS',
+      amount: '${fresh.length} new',
+      stats: [
+        (
+          'Money in',
+          formatMoney(sum('income'), widget.currency, decimals: 0),
+          AppColors.incomeDark,
+        ),
+        (
+          'Money out',
+          formatMoney(sum('expense'), widget.currency, decimals: 0),
+          AppColors.expenseDark,
+        ),
+      ],
+    );
+  }
+
+  /// The store it is from, or else the bank or card it was paid with.
+  Widget _logoOf(ImportCandidate c) {
+    final store = OnlineStores.inText(c.description);
+    if (store != null) return StoreLogo(store, size: 36);
+    final income = c.type == 'income';
+    return BrandLogo(
+      Brands.ofAccountId(
+        c.accountId,
+        accounts: _accounts,
+        cards: _cards,
+        loans: const [],
+      ),
+      icon: income ? Icons.south_west : Icons.north_east,
+      color: income
+          ? AppColors.income(context)
+          : Theme.of(context).colorScheme.primary,
+      size: 36,
+    );
+  }
+
   Widget _buildSmsTile() {
     if (!SmsReaderService.isSupported) {
       return const _SourceTile(
@@ -623,7 +701,7 @@ class _MessageImportScreenState extends State<MessageImportScreen>
           (_scanning
               ? 'Checking…'
               : _smsReady
-              ? '$_smsFound found $_rangeText'
+              ? _syncStatus
               : 'Permission needed to read bank SMS'),
       isError: _smsError != null,
       actionLabel: _scanning || _smsReady ? null : 'Allow',
@@ -631,44 +709,23 @@ class _MessageImportScreenState extends State<MessageImportScreen>
     );
   }
 
-  Widget _buildEmailTile() {
-    if (!GmailReaderService.isSupported) {
-      return const _SourceTile(
-        icon: Icons.mail_outline,
-        title: 'Gmail',
-        status: 'Only available on Android',
-      );
-    }
-    return _SourceTile(
-      icon: Icons.mail_outline,
-      title: 'Gmail',
-      status:
-          _emailError ??
-          (_scanning
-              ? 'Checking…'
-              : _emailReady
-              ? '$_emailFound found $_rangeText'
-                    '${_emailTruncated ? ' (newest ${GmailReaderService.maxMessages} emails checked)' : ''}'
-              : 'Connect to read bank emails'),
-      isError: _emailError != null,
-      actionLabel: _scanning || (_emailReady && _emailError == null)
-          ? null
-          : _emailError != null
-          ? 'Reconnect'
-          : 'Connect',
-      onAction: _connectEmail,
-    );
+  String get _syncStatus {
+    final count = _new.length, last = SmsAutoSync.state.value.last;
+    return [
+      count == 0 ? 'Up to date $_rangeText' : '$count new $_rangeText',
+      if (last != null) 'Last sync ${syncedWhen(last)}',
+    ].join(' · ');
   }
 
-  Widget _buildListHeader(ColorScheme cs) {
-    final all = _selected.length == _candidates.length;
+  Widget _buildListHeader(ColorScheme cs, List<ImportCandidate> fresh) {
+    final all = _selected.containsAll(fresh);
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 8, 12, 4),
       child: Row(
         children: [
           Expanded(
             child: Text(
-              'These look like transactions (${_candidates.length})',
+              'New transactions (${fresh.length})',
               style: TextStyle(
                 fontWeight: FontWeight.w800,
                 color: cs.onSurface,
@@ -682,7 +739,7 @@ class _MessageImportScreenState extends State<MessageImportScreen>
                     if (all) {
                       _selected.clear();
                     } else {
-                      _selected.addAll(_candidates);
+                      _selected.addAll(fresh);
                     }
                   }),
             child: Text(all ? 'Clear' : 'Select all'),
@@ -715,15 +772,18 @@ class _MessageImportScreenState extends State<MessageImportScreen>
       key: ValueKey(c.message.id),
       margin: const EdgeInsets.only(bottom: 10),
       elevation: 0,
-      color: selected ? cs.primaryContainer.withValues(alpha: 0.5) : null,
+      color: selected
+          ? Color.alphaBlend(
+              cs.primary.withValues(alpha: 0.1),
+              cs.surfaceContainerHighest,
+            )
+          : cs.surfaceContainerHighest,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(18),
-        side: BorderSide(
-          color: selected ? cs.primary : cs.outline.withValues(alpha: 0.2),
-        ),
+        borderRadius: BorderRadius.circular(22),
+        side: BorderSide(color: selected ? cs.primary : Colors.transparent),
       ),
       child: InkWell(
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(22),
         onTap: _saving
             ? null
             : () => setState(
@@ -741,6 +801,10 @@ class _MessageImportScreenState extends State<MessageImportScreen>
                     : (_) => setState(
                         () => selected ? _selected.remove(c) : _selected.add(c),
                       ),
+              ),
+              Padding(
+                padding: const EdgeInsets.only(top: 6, right: 12),
+                child: _logoOf(c),
               ),
               Expanded(
                 child: Column(
@@ -761,9 +825,7 @@ class _MessageImportScreenState extends State<MessageImportScreen>
                           '${income ? '+' : '-'}${formatMoney(c.amount, widget.currency)}',
                           style: TextStyle(
                             fontWeight: FontWeight.w800,
-                            color: income
-                                ? AppColors.income(context)
-                                : AppColors.expense(context),
+                            color: income ? AppColors.income(context) : null,
                           ),
                         ),
                       ],
@@ -771,8 +833,7 @@ class _MessageImportScreenState extends State<MessageImportScreen>
                     const SizedBox(height: 2),
                     Text(
                       '${DateFormat('dd MMM, hh:mm a').format(c.message.date)}'
-                      ' · $account'
-                      ' · ${c.sources.map((s) => s == MessageSource.sms ? 'SMS' : 'Email').join(' + ')}',
+                      ' · $account',
                       style: TextStyle(fontSize: 12, color: muted),
                     ),
                     if (warning != null) ...[
@@ -854,9 +915,9 @@ class _SourceTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     return ListTile(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      tileColor: cs.surfaceContainerHighest.withValues(alpha: 0.4),
-      leading: Icon(icon, color: cs.primary),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+      tileColor: cs.surfaceContainerHighest,
+      leading: BrandLogo(null, icon: icon, color: cs.primary, size: 40),
       title: Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
       subtitle: Text(
         status,
@@ -977,11 +1038,44 @@ class _EditSheetState extends State<_EditSheet> {
                 items: [
                   const DropdownMenuItem(child: Text('No account')),
                   for (final a in widget.accounts)
-                    DropdownMenuItem(value: a.id, child: Text(a.name)),
+                    DropdownMenuItem(
+                      value: a.id,
+                      child: Row(
+                        children: [
+                          BrandLogo.small(
+                            Brands.ofAccount(a),
+                            icon: a.icon,
+                            color: a.color,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              a.name,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   for (final c in widget.cards)
                     DropdownMenuItem(
                       value: 'card_${c.id}',
-                      child: Text('${c.name} (credit card)'),
+                      child: Row(
+                        children: [
+                          BrandLogo.small(
+                            Brands.ofCard(c),
+                            icon: Icons.credit_card,
+                            color: const Color(0xFF9C27B0),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              '${c.name} (credit card)',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                 ],
                 onChanged: (v) => _accountId = v,

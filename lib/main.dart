@@ -4,6 +4,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'firebase_options.dart';
 
 import 'app/spendwise_app.dart';
+import 'data/data_manager.dart';
 import 'services/notification_service.dart';
 
 void main() async {
@@ -21,6 +22,7 @@ void main() async {
   } catch (e) {
     print('Firebase initialization error: $e');
     // App will continue with local storage fallback
+    if (Firebase.apps.isEmpty) DataManager.setFirebaseMode(false);
   }
 
   await NotificationService.initialize();

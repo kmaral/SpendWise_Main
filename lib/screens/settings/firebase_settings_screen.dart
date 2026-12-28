@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '/utils/migration_helper.dart';
 import '/data/data_manager.dart';
+import '../../widgets/app_logo.dart';
 
 /// Example settings screen showing Firebase integration options
 /// You can integrate this into your existing settings screen
@@ -89,7 +90,7 @@ class _FirebaseSettingsScreenState extends State<FirebaseSettingsScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Firebase Settings')),
+      appBar: AppBar(title: const LogoTitle('Firebase Settings')),
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
           : ListView(

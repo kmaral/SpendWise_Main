@@ -105,7 +105,7 @@ void main() {
       for (var i = from; i < from + count; i++)
         ParsedMessage(
           id: 'm$i',
-          source: MessageSource.sms,
+
           sender: 'BANK',
           date: now,
           amount: 10.0 + i,
@@ -159,9 +159,11 @@ void main() {
     expect(find.text('Expense (4)'), findsOneWidget);
 
     // One of a group.
-    await tester.tap(find.text('Choose one by one'));
+    await tester.tap(find.text('RAHUL'));
     await tester.pumpAndSettle();
-    await tester.tap(find.textContaining('250').last);
+    await tester.tap(find.text('₹250.00'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Choose category').last);
     await tester.pumpAndSettle();
     await tapCategory(tester, 'Rent');
     await settle(tester);
@@ -177,7 +179,7 @@ void main() {
     expect((await saved())['2'], kUncategorized);
 
     // A whole group.
-    await tester.tap(find.text('RAHUL'));
+    await tester.tap(find.text('Choose category for all 2'));
     await tester.pumpAndSettle();
     expect(find.text('Applies to these 2 transactions.'), findsOneWidget);
     // The sheet shows what is being sorted, with what's known about it.
@@ -198,7 +200,7 @@ void main() {
     expect((await saved())['3'], 'Shopping');
     expect((await saved())['4'], 'Shopping');
     expect(find.text('EMPLOYER'), findsOneWidget);
-    await tester.tap(find.text('EMPLOYER'));
+    await tester.tap(find.text('Choose category'));
     await tester.pumpAndSettle();
     expect(find.widgetWithText(ChoiceChip, 'Food'), findsNothing);
     await tapCategory(tester, 'Salary');
@@ -220,7 +222,7 @@ void main() {
       for (final t in await DataManager.getTransactions()) t.id: t.labels,
     };
     await open(tester, const UncategorizedScreen(currency: '₹'));
-    await tester.tap(find.text('RAHUL'));
+    await tester.tap(find.text('Choose category for all 2'));
     await tester.pumpAndSettle();
     // Nothing to save until there's a category.
     expect(find.text('Save'), findsNothing);
@@ -241,7 +243,7 @@ void main() {
     });
 
     // Choosing a tag as the category stops it being a tag as well.
-    await tester.tap(find.text('RAHUL'));
+    await tester.tap(find.text('Choose category for all 2'));
     await tester.pumpAndSettle();
     await addTag(tester, 'Food');
     await tapCategory(tester, 'Food');
@@ -269,7 +271,7 @@ void main() {
     final search = find.widgetWithText(TextField, 'Search, or type a new tag');
 
     await open(tester, const UncategorizedScreen(currency: '₹'));
-    await tester.tap(find.text('RAHUL'));
+    await tester.tap(find.text('Choose category'));
     await tester.pumpAndSettle();
     await openTags('Add tags');
     await tester.enterText(search, 'Goa Trip');
@@ -314,6 +316,61 @@ void main() {
     expect(await named('Family'), 0);
   });
 
+  testWidgets('a payment opens with all its details, and can be edited', (
+    tester,
+  ) async {
+    await DataManager.saveAccounts([
+      Account(id: 'a', name: 'Salary', type: 'bank', balance: 1000),
+    ]);
+    await DataManager.saveTransactions([
+      txn('1', 'RAHUL', amount: 250),
+      txn('2', 'BOOKS'),
+      txn('3', 'BOOKS'),
+    ]);
+    await MessageImportService.addMessageTexts({
+      '1': 'Rs.250 debited from A/c XX1234 to RAHUL',
+    });
+    await open(tester, const UncategorizedScreen(currency: '₹'), text: 1.4);
+    expect(find.textContaining(' · Salary'), findsOneWidget);
+    await tester.tap(find.text('RAHUL'));
+    await tester.pumpAndSettle();
+    for (final t in ['-₹250.00', 'Paid from', 'Salary', 'Bank message']) {
+      expect(find.text(t), findsOneWidget, reason: t);
+    }
+    expect(find.text('note 1'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    // Only looking changes nothing.
+    await tester.tapAt(const Offset(180, 5));
+    await tester.pumpAndSettle();
+    expect((await saved())['1'], kUncategorized);
+
+    await tester.tap(find.text('RAHUL'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Edit'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextFormField, 'Amount'), '300');
+    await tester.tap(find.text('Update Transaction'));
+    await settle(tester);
+    await tester.pumpAndSettle();
+    // Back in the list, still to be sorted, with the new amount.
+    expect(find.text('₹300.00'), findsOneWidget);
+    expect((await DataManager.getAccounts()).single.balance, 950);
+    expect((await saved())['1'], kUncategorized);
+
+    // One of several to the same payee opens as well.
+    await tester.ensureVisible(find.text('BOOKS'));
+    await tester.tap(find.text('BOOKS'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('₹100.00').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('₹100.00').last);
+    await tester.pumpAndSettle();
+    expect(find.text('-₹100.00'), findsOneWidget);
+    await tester.tap(find.text('Edit'));
+    await tester.pumpAndSettle();
+    expect(find.byType(EditTransactionScreen), findsOneWidget);
+  });
+
   testWidgets('applies suggestions that match existing categories', (
     tester,
   ) async {
@@ -349,6 +406,8 @@ void main() {
     expect(find.text('1 transaction needs a category'), findsOneWidget);
 
     await tester.tap(find.text('RAHUL'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Edit'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Update Transaction'));
     await settle(tester);

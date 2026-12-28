@@ -68,12 +68,28 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text(r'$111'), findsWidgets);
 
-    // Pick a month from the strip.
-    final other = DateTime(now.year, now.month == 1 ? 2 : now.month - 1);
-    await tester.tap(find.text(DateFormat('MMM').format(other)));
+    Future<void> choose(String view) async {
+      await tester.tap(find.text(view));
+      await tester.pumpAndSettle();
+    }
+
+    await choose('Yearly');
+    expect(find.text('${now.year}'), findsOneWidget);
+    // The longest labels still fit, also beside the way back.
+    await choose('Weekly');
+    await tester.tap(find.byTooltip('Previous week'));
     await tester.pumpAndSettle();
-    expect(find.text(label(other)), findsOneWidget);
-    expect(find.text(r'$111'), findsNothing);
+    expect(tester.takeException(), isNull);
+    await choose('Monthly');
+    if (find.byTooltip('Back to current month').evaluate().isNotEmpty) {
+      await tester.tap(find.byTooltip('Back to current month'));
+      await tester.pumpAndSettle();
+    }
+    expect(find.text(label(current)), findsOneWidget);
+    await tester.tap(find.byTooltip('Select several months'));
+    await tester.pumpAndSettle();
+    expect(find.byType(BottomSheet), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('five labelled nav items fit a narrow phone', (tester) async {

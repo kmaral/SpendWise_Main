@@ -5,6 +5,7 @@ import '../../models/models.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/money_format.dart';
 import '../../widgets/app_bottom_sheet.dart';
+import '../../widgets/online_store.dart';
 import '../../widgets/tag_picker.dart';
 import '../transactions/transactions_screens.dart'
     show showQuickAddCategoryDialog;
@@ -160,7 +161,7 @@ class _CategoryPickerSheetState extends State<_CategoryPickerSheet> {
               children: [
                 for (final c in _categories)
                   ChoiceChip(
-                    avatar: Icon(c.iconData, size: 16, color: c.colorData),
+                    avatar: CategoryLogo.small(c),
                     label: Text(c.name),
                     showCheckmark: false,
                     selected: c.name == _selected,

@@ -1,10 +1,8 @@
-enum MessageSource { sms, email }
-
-/// A completed transaction recognised in a bank SMS or email.
+/// A completed transaction recognised in a bank SMS.
 class ParsedMessage {
   /// Stable across scans, so the same message is never imported twice.
   final String id;
-  final MessageSource source;
+
   final String sender;
   final DateTime date;
   final double amount;
@@ -28,7 +26,7 @@ class ParsedMessage {
 
   const ParsedMessage({
     required this.id,
-    required this.source,
+
     required this.sender,
     required this.date,
     required this.amount,
@@ -126,15 +124,13 @@ class TransactionMessageParser {
 
   static ParsedMessage? parse({
     required String id,
-    required MessageSource source,
+
     required String sender,
     required String body,
     required DateTime date,
   }) {
     // Telecom-registered promotional senders end in "-P".
-    if (source == MessageSource.sms && RegExp(r'-P$').hasMatch(sender)) {
-      return null;
-    }
+    if (RegExp(r'-P$').hasMatch(sender)) return null;
     final text = body
         .replaceAll('\r\n', '\n')
         .replaceAll(RegExp(r'[ \t\u00a0]+'), ' ')
@@ -153,7 +149,8 @@ class TransactionMessageParser {
       final type = _direction(text, match);
       if (type == null) continue;
 
-      // Emails carry long footers, so only judge the text around the amount.
+      // Alerts can carry long footers, so only judge the text around the
+      // amount.
       final snippet = text
           .substring(
             (match.start - 160).clamp(0, text.length),
@@ -176,8 +173,7 @@ class TransactionMessageParser {
       final digits = _account.firstMatch(snippet)?.group(1);
       final upiId = _vpa.firstMatch(snippet)?.group(0);
       final reference = _reference.firstMatch(snippet)?.group(1);
-      final fromBusiness =
-          source == MessageSource.sms && RegExp('[A-Za-z]').hasMatch(sender);
+      final fromBusiness = RegExp('[A-Za-z]').hasMatch(sender);
       if (digits == null &&
           upiId == null &&
           reference == null &&
@@ -187,7 +183,7 @@ class TransactionMessageParser {
 
       return ParsedMessage(
         id: id,
-        source: source,
+
         sender: sender,
         date: date,
         amount: value,
@@ -287,28 +283,5 @@ class TransactionMessageParser {
       if (e.value.hasMatch(party)) return e.key;
     }
     return _cash.hasMatch(text) ? 'Cash Withdrawal' : null;
-  }
-
-  static String htmlToText(String html) {
-    const named = {
-      'nbsp': ' ', 'amp': '&', 'lt': '<', 'gt': '>', 'quot': '"',
-      'apos': "'", 'rsquo': "'", 'lsquo': "'", 'ndash': '-', 'mdash': '-',
-    };
-    return html
-        .replaceAll(_re(r'<!--[\s\S]*?-->'), ' ')
-        .replaceAll(_re(r'<(style|script|head)\b[\s\S]*?</\1\s*>'), ' ')
-        .replaceAll(RegExp(r'\s+'), ' ')
-        .replaceAll(_re(r'<(?:br|/p|/div|/tr|/li|/h\d)\b[^>]*>'), '\n')
-        .replaceAll(RegExp(r'<[^>]*>'), ' ')
-        .replaceAllMapped(_re(r'&(#x?[0-9a-f]+|[a-z]+);'), (m) {
-          final entity = m[1]!.toLowerCase();
-          if (!entity.startsWith('#')) return named[entity] ?? ' ';
-          final code = entity.startsWith('#x')
-              ? int.tryParse(entity.substring(2), radix: 16)
-              : int.tryParse(entity.substring(1));
-          return code == null || code > 0x10FFFF
-              ? ' '
-              : String.fromCharCode(code);
-        });
   }
 }
