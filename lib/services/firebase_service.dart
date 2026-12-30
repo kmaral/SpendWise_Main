@@ -52,6 +52,44 @@ class FirebaseService {
     }
   }
 
+  /// The records of [collection] as they are stored. Fails when they can't be
+  /// read.
+  static Future<List<Map<String, dynamic>>> readStored(
+    String collection,
+  ) async {
+    final snapshot = await _firestore.collection(collection).get();
+    return [
+      for (final doc in snapshot.docs) {...doc.data(), 'id': doc.id},
+    ];
+  }
+
+  /// Makes [collection] hold [records] and nothing else. What is added comes
+  /// first, so stopping halfway loses nothing.
+  static Future<void> replaceStored(
+    String collection,
+    List<Map<String, dynamic>> records,
+  ) async {
+    final ref = _firestore.collection(collection);
+    final ids = {for (final r in records) r['id'] as String};
+    final extra = [
+      for (final doc in (await ref.get()).docs)
+        if (!ids.contains(doc.id)) doc.reference,
+    ];
+    // Firestore allows at most 500 writes per batch.
+    for (var i = 0; i < records.length; i += 400) {
+      final batch = _firestore.batch();
+      for (final r in records.skip(i).take(400)) {
+        batch.set(ref.doc(r['id'] as String), r);
+      }
+      await _write(batch.commit());
+    }
+    for (var i = 0; i < extra.length; i += 400) {
+      final batch = _firestore.batch();
+      extra.skip(i).take(400).forEach(batch.delete);
+      await _write(batch.commit());
+    }
+  }
+
   // Transactions
   static Future<List<models.Transaction>> getTransactions({
     String? groupId,

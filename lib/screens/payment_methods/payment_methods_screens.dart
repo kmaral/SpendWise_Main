@@ -13,6 +13,7 @@ import '../../utils/save_once.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/copy_item.dart';
 import '../../utils/money_format.dart';
+import '../../utils/recently_deleted.dart';
 import '../accounts/account_details.dart';
 import '../cards/card_details.dart';
 
@@ -37,7 +38,11 @@ class PaymentMethodsScreen extends StatefulWidget {
   State<PaymentMethodsScreen> createState() => _PaymentMethodsScreenState();
 }
 
-class _PaymentMethodsScreenState extends State<PaymentMethodsScreen> {
+class _PaymentMethodsScreenState extends State<PaymentMethodsScreen>
+    with ReloadsRestored {
+  @override
+  void reloadRestored() => _load();
+
   List<PaymentMethod> _methods = [];
   // Kept here rather than read from the widget: this is a pushed route, so
   // the lists it was opened with never refresh on their own.
@@ -974,32 +979,18 @@ class _EditPaymentMethodScreenState extends State<EditPaymentMethodScreen>
   }
 
   Future<void> _delete() async {
-    final confirm = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Delete Payment Method'),
-        content: const Text(
-          'Are you sure you want to delete this payment method? This action cannot be undone.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(
-              'Delete',
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
-            ),
-          ),
-        ],
-      ),
+    final linked = await linkedTransactions(methodId: widget.method.id);
+    if (!mounted) return;
+    final confirmed = await confirmDelete(
+      context,
+      kind: DeletedKind.paymentMethod,
+      name: widget.method.name,
+      linked: linked,
     );
-
-    if (confirm == true) {
-      await DataManager.deletePaymentMethod(widget.method.id);
-      if (mounted) Navigator.pop(context);
-    }
+    if (!confirmed) return;
+    final deleted = await RecentlyDeleted.paymentMethod(widget.method);
+    if (!mounted) return;
+    showDeleted(context, [deleted]);
+    Navigator.pop(context);
   }
 }

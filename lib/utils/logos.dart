@@ -1,4 +1,5 @@
 import '../data/brands.dart';
+import '../data/ready_categories.dart';
 import '../models/models.dart';
 import 'online_orders.dart';
 
@@ -13,6 +14,7 @@ abstract final class Logos {
 
   /// [was] is the name of the icon it had before there were logos.
   static String? named(String name, {String was = ''}) {
+    if (ReadyCategory.named(name) case final ready?) return ready.logo;
     if (company(name) case final brand?) return 'brands/$brand';
     return _found.putIfAbsent((name, was), () {
       final picture = _picture(name) ?? _picture(_words(was));
@@ -49,6 +51,7 @@ abstract final class Logos {
   /// The first that fits counts, so the more exact ones come first.
   static final _likely = [
     for (final (words, picture) in const [
+      (r'uncategori[sz]ed|split pending', 'uncategorized'),
       (r'(home|housing) loan|mortgage', 'home_loan'),
       (r'credit ?card|card (bill|payment)', 'credit_card'),
       (r'\bemis?\b', 'emi'),
@@ -129,7 +132,7 @@ abstract final class Logos {
       (r'\bbills?\b|receipt|utilit|invoice', 'bills'),
       (r'\bshop|purchase|\bmall\b|\bstore', 'shopping'),
       (r'\bhome|\bhouse|apartment', 'home'),
-      (r'\bothers?\b|\bmisc|general|unknown|uncategori[sz]ed', 'other'),
+      (r'\bothers?\b|\bmisc|general|unknown', 'other'),
     ])
       (RegExp(words, caseSensitive: false), picture),
   ];

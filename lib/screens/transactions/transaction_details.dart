@@ -5,6 +5,7 @@ import '../../models/models.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/money_format.dart';
 import '../../utils/online_orders.dart';
+import '../../utils/repeats.dart';
 import '../../widgets/brand_logo.dart';
 import '../../widgets/details_sheet.dart';
 import '../../widgets/online_store.dart';
@@ -69,6 +70,12 @@ class MoneySources {
       Brands.ofMethod(m, accounts: accounts, cards: cards);
 }
 
+/// The category of [t]. One that was deleted or renamed after it was used gets
+/// a neutral look, not another category's.
+Category categoryOf(Transaction t, List<Category> categories) =>
+    categories.where((c) => c.name == t.category).firstOrNull ??
+    Category(id: '0', name: t.category, icon: 'Category', color: '#607D8B');
+
 /// Such as "-₹250.00"; a transfer has no sign.
 String signedAmount(Transaction t, String currency) =>
     '${switch (t.type) {
@@ -92,6 +99,12 @@ class TransactionRow extends StatelessWidget {
   final String currency;
   final VoidCallback onTap;
 
+  /// Shown instead of the plain amount.
+  final AmountAndNote? amount;
+
+  /// The account whose page this is on, which needn't be said again.
+  final String? on;
+
   const TransactionRow({
     super.key,
     required this.transaction,
@@ -99,6 +112,8 @@ class TransactionRow extends StatelessWidget {
     required this.sources,
     required this.currency,
     required this.onTap,
+    this.amount,
+    this.on,
   });
 
   @override
@@ -121,16 +136,20 @@ class TransactionRow extends StatelessWidget {
             ),
           ],
         );
-    final from = sources.of(t.accountId);
-    final to = t.type == 'transfer' ? sources.of(t.toAccountId) : null;
+    final from = t.accountId == on ? null : sources.of(t.accountId);
+    final to = t.type == 'transfer' && t.toAccountId != on
+        ? sources.of(t.toAccountId)
+        : null;
     final method = sources.methodOf(t);
     return SoftRow(
       logo: TransactionLogo(t, category: category),
       title: t.title,
-      amount: AmountAndNote(
-        signedAmount(t, currency),
-        amountColor: amountColor(context, t),
-      ),
+      amount:
+          amount ??
+          AmountAndNote(
+            signedAmount(t, currency),
+            amountColor: amountColor(context, t),
+          ),
       onTap: onTap,
       below: Padding(
         padding: const EdgeInsets.only(top: 3),
@@ -208,6 +227,7 @@ Future<bool> openTransaction(
       if (t.extraPayment) ('Loan payment', 'Extra, on top of the EMI'),
       ('Payment method', method?.name),
       ('UPI ID', method?.type == 'upi' ? method?.upiId : null),
+      ('Repeats', Repeats.of(t)?.every.label),
     ],
     more: [
       if (message != null && message.trim() != notes) ...[

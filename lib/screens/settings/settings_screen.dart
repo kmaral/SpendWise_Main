@@ -7,6 +7,7 @@ import '../../data/data_manager.dart';
 import '../../models/models.dart';
 import '../../utils/excel_helper.dart';
 import '../auth/security_screens.dart';
+import 'backup_screen.dart';
 import 'customization_settings.dart';
 import 'message_import_settings_card.dart';
 import '../../theme/app_colors.dart';
@@ -488,6 +489,36 @@ class _SettingsScreenState extends State<SettingsScreen> {
             title: 'Import from SMS',
             subtitle: 'New bank SMS are added once a day',
             children: const [MessageImportSwitch(), SmsAutoSyncSettings()],
+          ),
+          const SizedBox(height: 16),
+
+          _buildSectionCard(
+            icon: Icons.settings_backup_restore,
+            title: 'Backup',
+            subtitle: 'Save your data, or bring back what was deleted',
+            children: [
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(
+                  Icons.save_alt,
+                  color: Theme.of(context).colorScheme.primary,
+                ),
+                title: const Text(
+                  'Backup and recently deleted',
+                  style: TextStyle(fontWeight: FontWeight.w500),
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => BackupScreen(
+                      currency: widget.currency,
+                      onSettingsChanged: widget.onSettingsChanged,
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 16),
 

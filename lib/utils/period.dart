@@ -92,6 +92,10 @@ class Period {
     return false;
   }
 
+  /// Days and weeks. Income seldom falls in one, so pages show what was spent
+  /// there instead of a balance.
+  bool get isShort => unit == PeriodUnit.day || unit == PeriodUnit.week;
+
   /// How many monthly budgets this covers; null for days and weeks.
   int? get budgetMonths => switch (unit) {
     PeriodUnit.month => parts.length,

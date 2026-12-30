@@ -316,7 +316,7 @@ void main() {
     // Only the chosen tags, though Thali has another one.
     expect(find.text('Goa'), findsWidgets);
     expect(find.text('Family'), findsNothing);
-    expect(find.text('-₹140.00'), findsOneWidget);
+    expect(find.text('₹140.00'), findsOneWidget);
     expect(find.text('₹140'), findsWidgets);
 
     // Without a tag to go by, By tag still adds up all of the categories.

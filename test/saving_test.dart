@@ -131,7 +131,7 @@ void main() {
     );
     await tester.enterText(find.byType(TextFormField).at(0), 'Lunch');
     await tester.enterText(find.byType(TextFormField).at(1), '100');
-    await tester.tap(find.byType(DropdownButtonFormField<String>).at(1));
+    await tester.tap(find.byType(DropdownButtonFormField<String>).at(0));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Bank').last);
     await tester.pumpAndSettle();
@@ -186,7 +186,7 @@ void main() {
     expect(find.textContaining('You already have a category'), findsOneWidget);
     await fill(tester, 'Category Name', '   ');
     await press(tester, 'Update Category');
-    expect(find.text('Required'), findsOneWidget);
+    expect(find.text('Enter a name'), findsOneWidget);
     await fill(tester, 'Category Name', 'Groceries');
     await fill(tester, 'Budget Limit', 'abc');
     await press(tester, 'Update Category');

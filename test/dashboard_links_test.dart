@@ -216,11 +216,22 @@ void main() {
     expect(find.text('₹203'), findsOneWidget);
     expect(find.text('2 payments'), findsOneWidget);
     await tap(tester, find.text('UPI'));
-    await tap(tester, find.text('Income'));
-    expect(listed(tester), {'Gift'});
-    await back(tester);
-    await tap(tester, find.text('Expense'));
-    expect(listed(tester), {'Lunch', 'Dinner'});
+    // The same as on the dashboard; the gift that came in is not in it.
+    expect(find.text('PAID BY UPI'), findsOneWidget);
+    expect(find.text('₹203.00'), findsOneWidget);
+    expect(find.textContaining('1 payment · 1 received'), findsOneWidget);
+    for (final gone in ['Income', 'Expense', 'BALANCE']) {
+      expect(find.text(gone), findsNothing, reason: gone);
+    }
+    // The transactions themselves are on the page, and so is the gift.
+    for (final name in ['Lunch', 'Dinner', 'Gift']) {
+      expect(find.text(name), findsOneWidget, reason: name);
+    }
+    expect(find.text('Snack'), findsNothing);
+    await tap(tester, find.text('GPay').first);
+    expect(listed(tester), {'Lunch', 'Gift'});
+    expect(find.text('₹101.00'), findsOneWidget);
+    expect(find.text('Paid'), findsOneWidget);
   });
 
   testWidgets('a transaction opens, and its changes show on the way back', (

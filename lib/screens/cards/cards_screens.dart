@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import '../../data/data_manager.dart';
 import '../../models/models.dart';
 import '../../theme/app_colors.dart';
+import '../../utils/balance_edits.dart';
 import '../../utils/copy_item.dart';
 import '../../utils/excel_helper.dart';
 import '../../widgets/app_logo.dart';
@@ -16,6 +17,7 @@ import '../../widgets/empty_state.dart';
 import '../../widgets/glass_card.dart';
 import '../../widgets/soft_panel.dart';
 import '../../utils/money_format.dart';
+import '../../utils/recently_deleted.dart';
 import '../../utils/save_once.dart';
 import 'card_details.dart';
 
@@ -35,7 +37,11 @@ class CreditCardsScreen extends StatefulWidget {
   State<CreditCardsScreen> createState() => _CreditCardsScreenState();
 }
 
-class _CreditCardsScreenState extends State<CreditCardsScreen> {
+class _CreditCardsScreenState extends State<CreditCardsScreen>
+    with ReloadsRestored {
+  @override
+  void reloadRestored() => _refresh();
+
   // Kept here rather than read from the widget: this is a pushed route, so
   // the list it was opened with never refreshes on its own.
   late List<CreditCard> cards = widget.cards;
@@ -920,6 +926,10 @@ class _EditCreditCardScreenState extends State<EditCreditCardScreen>
     );
 
     await DataManager.saveCreditCard(updated);
+    await BalanceEdits.note(
+      'card_${updated.id}',
+      updated.outstandingAmount - widget.card.outstandingAmount,
+    );
 
     if (mounted) {
       ScaffoldMessenger.of(
@@ -930,37 +940,20 @@ class _EditCreditCardScreenState extends State<EditCreditCardScreen>
   }
 
   Future<void> _delete() async {
-    final confirm = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Delete Credit Card'),
-        content: const Text(
-          'Are you sure you want to delete this credit card? This action cannot be undone.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(
-              'Delete',
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
-            ),
-          ),
-        ],
-      ),
+    final linked = await linkedTransactions(
+      accountId: 'card_${widget.card.id}',
     );
-
-    if (confirm == true) {
-      await DataManager.deleteCreditCard(widget.card.id);
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('Credit Card deleted')));
-        Navigator.pop(context);
-      }
-    }
+    if (!mounted) return;
+    final confirmed = await confirmDelete(
+      context,
+      kind: DeletedKind.card,
+      name: widget.card.name,
+      linked: linked,
+    );
+    if (!confirmed) return;
+    final deleted = await RecentlyDeleted.card(widget.card);
+    if (!mounted) return;
+    showDeleted(context, [deleted]);
+    Navigator.pop(context);
   }
 }

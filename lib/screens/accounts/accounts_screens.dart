@@ -9,8 +9,10 @@ import '../../widgets/empty_state.dart';
 import '../../widgets/glass_card.dart';
 import '../../widgets/soft_panel.dart';
 import '../../theme/app_colors.dart';
+import '../../utils/balance_edits.dart';
 import '../../utils/copy_item.dart';
 import '../../utils/money_format.dart';
+import '../../utils/recently_deleted.dart';
 import '../../utils/save_once.dart';
 import '../../utils/form_validators.dart';
 import '../cards/card_details.dart';
@@ -299,6 +301,7 @@ class _AddAccountScreenState extends State<AddAccountScreen> with SaveOnce {
             const SizedBox(height: 16),
             CheckboxListTile(
               title: const Text('Set as Default Account'),
+              subtitle: const Text('New transactions start with it'),
               value: _isDefault,
               onChanged: (value) => setState(() => _isDefault = value ?? false),
               controlAffinity: ListTileControlAffinity.leading,
@@ -433,7 +436,7 @@ class _AddAccountScreenState extends State<AddAccountScreen> with SaveOnce {
       return;
     }
 
-    await DataManager.saveAccount(account);
+    await DataManager.saveAccountAsOnlyDefault(account);
 
     if (mounted) {
       ScaffoldMessenger.of(
@@ -624,6 +627,7 @@ class _EditAccountScreenState extends State<EditAccountScreen> with SaveOnce {
             const SizedBox(height: 16),
             CheckboxListTile(
               title: const Text('Set as Default Account'),
+              subtitle: const Text('New transactions start with it'),
               value: _isDefault,
               onChanged: (value) => setState(() => _isDefault = value ?? false),
               controlAffinity: ListTileControlAffinity.leading,
@@ -763,7 +767,11 @@ class _EditAccountScreenState extends State<EditAccountScreen> with SaveOnce {
       ..debitCardExpiry = orNull(_debitCardExpiryCtrl)
       ..linkedCardId = _linkedCardId;
 
-    await DataManager.saveAccount(updated);
+    await DataManager.saveAccountAsOnlyDefault(updated);
+    await BalanceEdits.note(
+      updated.id,
+      updated.balance - widget.account.balance,
+    );
 
     if (mounted) {
       ScaffoldMessenger.of(
@@ -774,35 +782,18 @@ class _EditAccountScreenState extends State<EditAccountScreen> with SaveOnce {
   }
 
   Future<void> _delete() async {
-    final confirm = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Delete Account'),
-        content: const Text('Are you sure?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(
-              'Delete',
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
-            ),
-          ),
-        ],
-      ),
+    final linked = await linkedTransactions(accountId: widget.account.id);
+    if (!mounted) return;
+    final confirmed = await confirmDelete(
+      context,
+      kind: DeletedKind.account,
+      name: widget.account.name,
+      linked: linked,
     );
-
-    if (confirm == true) {
-      await DataManager.deleteAccount(widget.account.id);
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('Account deleted')));
-        Navigator.pop(context);
-      }
-    }
+    if (!confirmed) return;
+    final deleted = await RecentlyDeleted.account(widget.account);
+    if (!mounted) return;
+    showDeleted(context, [deleted]);
+    Navigator.pop(context);
   }
 }

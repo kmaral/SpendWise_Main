@@ -1,5 +1,13 @@
 Pictures of everyday things
 
+Pictures from Fluent Emoji are all but these 40, which were drawn for SpendWise:
+kirana dining utilities mobile_dth society fuel_fastag upi_scan p2p
+bank_transfer self_transfer autopay remittance card_spend debit_pos card_bill
+forex_card subscription card_fees home_loan_emi vehicle_loan personal_loan
+no_cost_emi gold_loan prepayment mutual_fund stocks deposit pension
+digital_gold emergency_fund payroll payout dividend cashback merchant_refund
+atm tax_fees premium charity uncategorized
+
 From Fluent Emoji by Microsoft, made smaller without other changes:
 https://github.com/microsoft/fluentui-emoji
 

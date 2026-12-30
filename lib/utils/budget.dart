@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../data/ready_categories.dart';
 import '../models/models.dart';
 import 'logos.dart';
 import 'period.dart';
@@ -54,6 +55,9 @@ enum BudgetSection {
   /// The one the user put [c] in, or else what its name suggests.
   static BudgetSection of(Category c) {
     if (values.asNameMap()[c.section] case final chosen?) return chosen;
+    if (ReadyCategory.named(c.name) case final ready?) {
+      return values.byName(ready.section);
+    }
     final picture = Logos.named(c.name, was: c.icon)?.split('/').last;
     return _required.contains(picture)
         ? required

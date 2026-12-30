@@ -217,7 +217,12 @@ class _DashboardScreenState extends State<DashboardScreen> with PeriodPage {
     Widget widgetFor(String id) {
       switch (id) {
         case 'monthly_summary':
-          return _buildMonthlySummary(context, income, expense);
+          return period.isShort
+              ? _buildSpent(
+                  expense,
+                  monthTrans.where((t) => t.type == 'expense').length,
+                )
+              : _buildMonthlySummary(context, income, expense);
         case 'account_balance':
           return _buildAccountBalanceRow(
             context,
@@ -359,6 +364,45 @@ class _DashboardScreenState extends State<DashboardScreen> with PeriodPage {
   );
 
   // ── widget builders ─────────────────────────────────────────────────────────
+
+  /// The first card for a day or a week, where only the spending matters.
+  Widget _buildSpent(double expense, int count) => GestureDetector(
+    onTap: () => _openTransactions(
+      'Expenses',
+      (t) => t.type == 'expense',
+      during: period,
+      icon: Icons.arrow_upward_rounded,
+    ),
+    child: GradientHeroCard(
+      label: 'Spent',
+      padding: const EdgeInsets.all(20),
+      glow: false,
+      trailing: Icon(
+        Icons.chevron_right,
+        size: 20,
+        color: Colors.white.withValues(alpha: 0.85),
+      ),
+      amount: FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: Alignment.centerLeft,
+        child: Text(formatMoney(expense, widget.currency, decimals: 0)),
+      ),
+      footer: [
+        Expanded(
+          child: Text(
+            count == 0
+                ? 'No expenses ${period.inWords}'
+                : _counted(count, 'expense'),
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: Colors.white.withValues(alpha: 0.9),
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
 
   Widget _buildMonthlySummary(
     BuildContext context,
@@ -655,8 +699,7 @@ class _DashboardScreenState extends State<DashboardScreen> with PeriodPage {
     final spent = spentIn(period);
     final uses = <String, BudgetUse>{
       for (final c in widget.categories)
-        if (!c.isIncome)
-          c.name: ?budgetUse(c, period, widget.transactions),
+        if (!c.isIncome) c.name: ?budgetUse(c, period, widget.transactions),
     };
     bool isOver(String name) =>
         (uses[name]?.spent ?? 0) > (uses[name]?.limit ?? double.infinity);
@@ -730,9 +773,8 @@ class _DashboardScreenState extends State<DashboardScreen> with PeriodPage {
             text: '${money(inAll)} / ${money(limit)}',
             used: inAll / limit,
             note: whole == period ? null : 'In ${whole.label}',
-            onTap: () => _open(
-              BudgetScreen(currency: widget.currency, period: period),
-            ),
+            onTap: () =>
+                _open(BudgetScreen(currency: widget.currency, period: period)),
           ),
         for (final name in names.take(5)) line(name),
       ],
@@ -783,7 +825,8 @@ class _DashboardScreenState extends State<DashboardScreen> with PeriodPage {
     };
     final brands = {
       for (final m in widget.paymentMethods)
-        if (m.type == 'upi') m.name: Brands.ofMethod(m, accounts: widget.accounts),
+        if (m.type == 'upi')
+          m.name: Brands.ofMethod(m, accounts: widget.accounts),
     };
     final spent = <String, double>{};
     final payments = <String, int>{};

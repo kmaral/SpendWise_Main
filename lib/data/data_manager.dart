@@ -1,6 +1,8 @@
 import 'dart:convert';
 
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/models.dart';
@@ -37,6 +39,55 @@ class DataManager {
     if (again.isNotEmpty) return again;
     await save(defaults);
     return defaults;
+  }
+
+  /// Goes up when something was brought back or added outside the page that is
+  /// open, so pages with a list of their own load it again.
+  static final changes = ValueNotifier(0);
+
+  /// Whether an empty answer means there is nothing, rather than that the
+  /// server couldn't be asked.
+  static Future<bool> canTrustReads() async {
+    if (!_useFirebase) return true;
+    final network = await Connectivity().checkConnectivity();
+    if (network.every((n) => n == ConnectivityResult.none)) return false;
+    return FirebaseService.isReachable();
+  }
+
+  /// Everything the app keeps, by the name it is stored under.
+  static const collections = [
+    'transactions',
+    'categories',
+    'accounts',
+    'creditCards',
+    'loans',
+    'paymentMethods',
+    'investments',
+  ];
+
+  /// The records of [collection] exactly as stored. Fails when they can't be
+  /// read, unlike the reads below.
+  static Future<List<Map<String, dynamic>>> readStored(
+    String collection,
+  ) async {
+    if (_useFirebase) return FirebaseService.readStored(collection);
+    final prefs = await SharedPreferences.getInstance();
+    return [
+      for (final e in json.decode(prefs.getString(collection) ?? '[]') as List)
+        e as Map<String, dynamic>,
+    ];
+  }
+
+  /// Makes [collection] hold these records and no others.
+  static Future<void> replaceStored(
+    String collection,
+    List<Map<String, dynamic>> records,
+  ) async {
+    if (_useFirebase) {
+      return FirebaseService.replaceStored(collection, records);
+    }
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(collection, json.encode(records));
   }
 
   // Transactions
@@ -188,6 +239,12 @@ class DataManager {
   static Future<void> addCategory(Category category) async {
     if (_useFirebase) return FirebaseService.saveCategory(category);
     await saveCategories([...await getCategories(), category]);
+  }
+
+  /// Saves several new ones together.
+  static Future<void> addCategories(List<Category> categories) async {
+    if (_useFirebase) return FirebaseService.saveCategories(categories);
+    await saveCategories([...await getCategories(), ...categories]);
   }
 
   /// Saves [category] over the one with the same id. If it was renamed, its
@@ -433,13 +490,12 @@ class DataManager {
   static Future<List<Account>> getAccounts() async {
     if (_useFirebase) {
       try {
-        final accounts = await FirebaseService.getAccounts();
-        if (accounts.isEmpty) {
-          final defaults = _defaultAccounts();
-          await FirebaseService.saveAccounts(defaults);
-          return defaults;
-        }
-        return accounts;
+        return await _orDefaults(
+          await FirebaseService.getAccounts(),
+          FirebaseService.getAccounts,
+          _defaultAccounts(),
+          FirebaseService.saveAccounts,
+        );
       } catch (e) {
         print('Firebase error, falling back to local storage: $e');
         _fallBack(e);
@@ -494,6 +550,22 @@ class DataManager {
       accounts.add(account);
     }
     await saveAccounts(accounts);
+  }
+
+  /// The account new transactions start with: the one marked as default, or
+  /// else the first.
+  static Account? usualAccount(List<Account> accounts) =>
+      accounts.where((a) => a.isDefault).firstOrNull ?? accounts.firstOrNull;
+
+  /// Saves [account]. There is one default, so another stops being it.
+  static Future<void> saveAccountAsOnlyDefault(Account account) async {
+    await saveAccount(account);
+    if (!account.isDefault) return;
+    for (final other in await getAccounts()) {
+      if (other.isDefault && other.id != account.id) {
+        await saveAccount(other..isDefault = false);
+      }
+    }
   }
 
   static Future<void> deleteAccount(String accountId) async {
@@ -569,6 +641,15 @@ class DataManager {
       'paymentMethods',
       json.encode(methods.map((e) => e.toJson()).toList()),
     );
+  }
+
+  static Future<void> savePaymentMethod(PaymentMethod method) async {
+    if (_useFirebase) return FirebaseService.savePaymentMethod(method);
+    await savePaymentMethods([
+      for (final m in await getPaymentMethods())
+        if (m.id != method.id) m,
+      method,
+    ]);
   }
 
   static Future<void> deletePaymentMethod(String id) async {

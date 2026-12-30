@@ -8,6 +8,7 @@ import '../../data/data_manager.dart';
 import '../../models/models.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/money_format.dart';
+import '../../utils/recently_deleted.dart';
 import '../../utils/online_orders.dart';
 import '../../utils/period.dart';
 import '../../utils/transaction_filter.dart';
@@ -47,7 +48,10 @@ class OnlineOrdersScreen extends StatefulWidget {
 }
 
 class _OnlineOrdersScreenState extends State<OnlineOrdersScreen>
-    with PeriodPage {
+    with PeriodPage, ReloadsRestored {
+  @override
+  void reloadRestored() => _loadData();
+
   @override
   PeriodArea get periodArea => PeriodArea.dashboard;
 
@@ -193,6 +197,7 @@ class _OnlineOrdersScreenState extends State<OnlineOrdersScreen>
                   ),
                 ),
                 ActiveFilterChips(
+                  currency: widget.currency,
                   filter: _filter,
                   onChanged: (f) => setState(() => _filter = f),
                 ),

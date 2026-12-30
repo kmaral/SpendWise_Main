@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../data/data_manager.dart';
+import '../../data/ready_categories.dart';
 import '../../models/models.dart';
 import '../../widgets/app_logo.dart';
 import '../../widgets/details_sheet.dart';
@@ -10,6 +11,7 @@ import '../../widgets/glass_card.dart';
 import '../../widgets/logo_image.dart';
 import '../../widgets/logo_picker.dart';
 import '../../widgets/online_store.dart';
+import '../../widgets/ready_category_row.dart';
 import '../../widgets/soft_panel.dart';
 import '../../utils/logos.dart';
 import '../../utils/online_orders.dart';
@@ -23,6 +25,7 @@ import '../../widgets/period_navigator.dart';
 import '../../utils/copy_item.dart';
 import '../../utils/form_validators.dart';
 import '../../utils/money_format.dart';
+import '../../utils/recently_deleted.dart';
 import '../../utils/save_once.dart';
 
 class CategoriesScreen extends StatefulWidget {
@@ -35,7 +38,17 @@ class CategoriesScreen extends StatefulWidget {
 }
 
 class _CategoriesScreenState extends State<CategoriesScreen>
-    with SingleTickerProviderStateMixin, PeriodPage {
+    with
+        SingleTickerProviderStateMixin,
+        PeriodPage,
+        ReloadsRestored,
+        SaveOnce {
+  @override
+  void reloadRestored() {
+    _load();
+    _loadTransactions();
+  }
+
   @override
   PeriodArea get periodArea => PeriodArea.dashboard;
 
@@ -175,14 +188,196 @@ class _CategoriesScreenState extends State<CategoriesScreen>
     );
   }
 
+  /// The groups below that are open.
+  final _openGroups = <String>{};
+
+  /// The categories the app knows that aren't in [own] yet.
+  List<Widget> _more(List<Category> own, String type) {
+    final groups = ReadyCategory.missingIn(own, type);
+    final all = [for (final g in groups) ...g.categories];
+    return [
+      const SizedBox(height: 8),
+      Row(
+        children: [
+          Expanded(child: ListTitle('More categories (${all.length})')),
+          if (all.isNotEmpty)
+            TextButton(
+              onPressed: () => _addAll(all, own, type),
+              child: const Text('Add all'),
+            ),
+        ],
+      ),
+      for (final g in groups)
+        FoldingPanel(
+          logo: LogoImage(
+            g.categories.first.logo,
+            name: g.name,
+            color: Color(g.categories.first.color),
+          ),
+          title: g.name,
+          caption: '${g.categories.length} to add',
+          amount: const SizedBox.shrink(),
+          open: _openGroups.contains(g.name),
+          onToggle: () => setState(
+            () => _openGroups.contains(g.name)
+                ? _openGroups.remove(g.name)
+                : _openGroups.add(g.name),
+          ),
+          rows: () => [
+            for (final r in g.categories)
+              ReadyCategoryRow(
+                r,
+                alike: r.alike(own, type),
+                onTap: () => _addOne(r, own, type),
+              ),
+            if (g.categories.length > 1)
+              TextButton(
+                onPressed: () => _addAll(g.categories, own, type),
+                child: Text('Add these ${g.categories.length}'),
+              ),
+          ],
+        ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
+        child: Row(
+          children: [
+            LogoImage(
+              Logos.named(kUncategorizedLabel),
+              name: kUncategorizedLabel,
+              color: ColorChoice.colors[11],
+              size: 34,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                '$kUncategorizedLabel is always there: choose it in a '
+                'transaction to decide later.',
+                style: fadedText(context),
+              ),
+            ),
+          ],
+        ),
+      ),
+    ];
+  }
+
+  Future<void> _addOne(
+    ReadyCategory ready,
+    List<Category> own,
+    String type,
+  ) async {
+    final alike = ready.alike(own, type);
+    if (alike == null) return _addReady([ready], type);
+    final rename = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('You already have "${alike.name}"'),
+        content: Text(
+          'Rename it to "${ready.name}"? Its transactions and budget stay '
+          'with it. Or keep both.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Keep both'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Rename'),
+          ),
+        ],
+      ),
+    );
+    if (rename == null || !mounted) return;
+    if (!rename) return _addReady([ready], type);
+    await saveOnce(() async {
+      await DataManager.updateCategory(
+        alike,
+        alike.copyWith(
+          name: ready.name,
+          icon: Category.iconOfLogo(ready.logo),
+          updatedAt: DateTime.now(),
+        ),
+      );
+      await Future.wait([_load(), _loadTransactions()]);
+      _say('"${alike.name}" is now "${ready.name}"');
+    });
+  }
+
+  /// Leaves out what the user has under another name.
+  Future<void> _addAll(
+    List<ReadyCategory> all,
+    List<Category> own,
+    String type,
+  ) async {
+    final wanted = [
+      for (final r in all)
+        if (r.alike(own, type) == null) r,
+    ];
+    if (wanted.isEmpty) {
+      return _say('You have these under other names. Tap one to add it.');
+    }
+    await _addReady(wanted, type, left: all.length - wanted.length);
+  }
+
+  Future<void> _addReady(
+    List<ReadyCategory> ready,
+    String type, {
+    int left = 0,
+  }) => saveOnce(() async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final added = [
+      for (final (i, r) in ready.indexed) r.create(type, id: '${now + i}'),
+    ];
+    await DataManager.addCategories(added).timeout(const Duration(seconds: 15));
+    await _load();
+    _say(
+      [
+        added.length == 1
+            ? '"${added.single.name}" added'
+            : '${added.length} categories added',
+        if (left > 0) '$left left out: you have them under other names',
+      ].join('. '),
+      undo: () => saveOnce(() async {
+        for (final c in added) {
+          await DataManager.deleteCategory(c.id);
+        }
+        await _load();
+      }),
+    );
+  });
+
+  void _say(String text, {VoidCallback? undo}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(text),
+          action: undo == null
+              ? null
+              : SnackBarAction(label: 'Undo', onPressed: undo),
+        ),
+      );
+  }
+
   Widget _buildCategoryList(List<Category> cats, String type) {
     if (cats.isEmpty) {
-      return Center(
-        child: EmptyState(
-          icon: type == 'expense' ? Icons.arrow_upward : Icons.arrow_downward,
-          title: 'No ${type == 'expense' ? 'expense' : 'income'} categories yet',
-          subtitle: 'Tap + to add one',
-        ),
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
+        children: [
+          EmptyState(
+            icon: type == 'expense' ? Icons.arrow_upward : Icons.arrow_downward,
+            title:
+                'No ${type == 'expense' ? 'expense' : 'income'} categories yet',
+            subtitle: 'Tap + to make one, or add some from below',
+          ),
+          ..._more(cats, type),
+        ],
       );
     }
     final used = <String, List<Transaction>>{};
@@ -239,6 +434,7 @@ class _CategoriesScreenState extends State<CategoriesScreen>
             ),
           ),
         ],
+        ..._more(cats, type),
       ],
     );
   }
@@ -256,15 +452,17 @@ class _CategoriesScreenState extends State<CategoriesScreen>
       builder: (_) => _RemoveCategoriesDialog(unused),
     );
     if (chosen == null || chosen.isEmpty || !mounted) return;
+    final deleted = <DeletedItem>[];
     try {
-      for (final id in chosen) {
-        await DataManager.deleteCategory(id);
+      for (final category in unused.where((c) => chosen.contains(c.id))) {
+        deleted.add(await RecentlyDeleted.category(category));
         if (!mounted) return;
         setState(() => _categories = [
           for (final c in _categories)
-            if (c.id != id) c,
+            if (c.id != category.id) c,
         ]);
       }
+      if (mounted) showDeleted(context, deleted);
     } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -432,35 +630,20 @@ class _CategoriesScreenState extends State<CategoriesScreen>
   }
 
   Future<void> _delete(Category cat) async {
-    final confirm = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Delete Category'),
-        content: Text('Delete "${cat.name}"? This cannot be undone.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(
-              'Delete',
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
-            ),
-          ),
-        ],
-      ),
+    final linked = _transactions
+        .where((t) => t.category == cat.name && cat.isFor(t.type))
+        .length;
+    final confirmed = await confirmDelete(
+      context,
+      kind: DeletedKind.category,
+      name: cat.name,
+      linked: linked,
     );
-
-    if (!mounted || confirm != true) return;
-
-    await DataManager.deleteCategory(cat.id);
+    if (!confirmed) return;
+    final deleted = await RecentlyDeleted.category(cat);
     if (!mounted) return;
     setState(() => _categories.removeWhere((c) => c.id == cat.id));
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Category "${cat.name}" deleted')),
-    );
+    showDeleted(context, [deleted]);
   }
 }
 
@@ -489,8 +672,8 @@ class _RemoveCategoriesDialogState extends State<_RemoveCategoriesDialog> {
           const Padding(
             padding: EdgeInsets.symmetric(horizontal: 16),
             child: Text(
-              'No transaction uses these. Untick the ones to keep; the rest '
-              'are deleted, which cannot be undone.',
+              'No transaction uses these. Untick the ones to keep. The rest '
+              'can be brought back for 30 days, in Settings under Backup.',
             ),
           ),
           for (final c in widget.categories)
@@ -750,7 +933,7 @@ mixin _CategoryForm<T extends StatefulWidget> on State<T>, SaveOnce<T> {
                       border: OutlineInputBorder(),
                     ),
                     validator: (v) =>
-                        v?.trim().isEmpty ?? true ? 'Required' : null,
+                        v?.trim().isEmpty ?? true ? 'Enter a name' : null,
                     onChanged: (_) => setState(() {}),
                   ),
                 ),

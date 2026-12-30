@@ -3,11 +3,13 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import '../../data/data_manager.dart';
+import '../../data/ready_categories.dart';
 import '../../models/models.dart';
 import '../../services/message_import_service.dart';
 import '../../services/sms_reader_service.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/money_format.dart';
+import '../../utils/recently_deleted.dart';
 import '../../utils/uncategorized.dart';
 import '../../utils/online_orders.dart';
 import '../../widgets/online_store.dart';
@@ -29,7 +31,11 @@ class UncategorizedScreen extends StatefulWidget {
   State<UncategorizedScreen> createState() => _UncategorizedScreenState();
 }
 
-class _UncategorizedScreenState extends State<UncategorizedScreen> {
+class _UncategorizedScreenState extends State<UncategorizedScreen>
+    with ReloadsRestored {
+  @override
+  void reloadRestored() => _load(quietly: true);
+
   bool _loading = true;
   bool _failed = false;
   bool _saving = false;
@@ -579,7 +585,8 @@ class _UncategorizedScreenState extends State<UncategorizedScreen> {
                         ? Icon(Icons.add, size: 16, color: cs.primary)
                         : CategoryLogo.small(suggested),
                     label: Text(
-                      suggested?.name ?? 'Add "${g.suggestion}"',
+                      suggested?.name ??
+                          'Add "${ReadyCategory.answering(g.suggestion, _type)?.name ?? g.suggestion}"',
                       overflow: TextOverflow.ellipsis,
                     ),
                     onPressed: _saving

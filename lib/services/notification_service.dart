@@ -21,6 +21,7 @@ class NotificationService {
   static const int _cardsBaseId = 4000;
   static const int _smsSyncId = 5000;
   static const int _reminderOnBaseId = 6000;
+  static const int _budgetId = 7000;
 
   static const _tzChannel = MethodChannel('com.spendwise.app/timezone');
 
@@ -178,6 +179,27 @@ class NotificationService {
     ),
   );
 
+  /// Says that a budget is running out. All of [body] shows when it is opened
+  /// up.
+  static Future<void> showBudgetWarning(String title, String body) =>
+      _plugin.show(
+        _budgetId,
+        title,
+        body,
+        NotificationDetails(
+          android: AndroidNotificationDetails(
+            'spendwise_budget',
+            'Budget warnings',
+            channelDescription: 'When a budget is nearly or quite used up',
+            importance: Importance.high,
+            priority: Priority.high,
+            icon: '@mipmap/launcher_icon',
+            styleInformation: BigTextStyleInformation(body),
+          ),
+          iOS: const DarwinNotificationDetails(),
+        ),
+      );
+
   /// Tells the user at once that a reminder was switched on, which also shows
   /// that notifications get through.
   static Future<void> showReminderOn(int which, String title, String body) =>
@@ -302,7 +324,10 @@ class NotificationService {
     required String currency,
   }) async {
     await cancelCards();
-    final active = cards.where((c) => c.isActive).toList();
+    // Nothing to pay: nothing to be reminded of.
+    final active = cards
+        .where((c) => c.isActive && c.outstandingAmount >= 1)
+        .toList();
     for (int i = 0; i < active.length && i < 50; i++) {
       final card = active[i];
       final reminderDay = reminderDayFor(card.dueDate, daysBefore);

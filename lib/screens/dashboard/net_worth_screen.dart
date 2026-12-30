@@ -4,6 +4,7 @@ import '../../data/data_manager.dart';
 import '../../models/models.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/money_format.dart';
+import '../../utils/recently_deleted.dart';
 import '../accounts/account_details.dart';
 import '../cards/card_details.dart';
 import '../investments/investment_groups.dart' show InvestmentMeta;
@@ -38,7 +39,11 @@ class NetWorthScreen extends StatefulWidget {
   State<NetWorthScreen> createState() => _NetWorthScreenState();
 }
 
-class _NetWorthScreenState extends State<NetWorthScreen> {
+class _NetWorthScreenState extends State<NetWorthScreen>
+    with ReloadsRestored {
+  @override
+  void reloadRestored() => _reload();
+
   // Kept here rather than read from the widget: this is a pushed route, so
   // the lists it was opened with never refresh on their own.
   late List<Account> accounts = widget.accounts;

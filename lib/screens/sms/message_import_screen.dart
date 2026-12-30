@@ -242,7 +242,7 @@ class _MessageImportScreenState extends State<MessageImportScreen>
       if (!mounted) return;
       setState(() {
         _categories = categories;
-        for (final c in _candidates.where((c) => c.category == null)) {
+        for (final c in _candidates.where((c) => c.lacksCategory)) {
           c.category = MessageImportService.findCategory(
             categories,
             c.suggestedCategory,
@@ -409,9 +409,18 @@ class _MessageImportScreenState extends State<MessageImportScreen>
     });
   }
 
+  /// Goes back to what the messages said on their own.
+  void _notATransfer(ImportCandidate c) {
+    final at = _candidates.indexOf(c);
+    if (at < 0) return;
+    setState(() {
+      _selected.remove(c);
+      _candidates.replaceRange(at, at + 1, c.halves);
+    });
+  }
+
   Future<void> _edit(ImportCandidate c) async {
-    final last4 = c.message.last4;
-    final oldAccount = c.accountId;
+    final before = c.accountsByLast4;
     final oldType = c.type;
     final saved = await showModalBottomSheet<bool>(
       context: context,
@@ -430,6 +439,10 @@ class _MessageImportScreenState extends State<MessageImportScreen>
       ),
     );
     if (saved != true || !mounted) return;
+    final changed = {
+      for (final MapEntry(key: last4, value: id) in c.accountsByLast4.entries)
+        if (before[last4] != id) last4: id,
+    };
     setState(() {
       if (c.type != oldType) {
         // Income and expense have separate categories.
@@ -439,14 +452,14 @@ class _MessageImportScreenState extends State<MessageImportScreen>
           c.type,
         )?.name;
       }
-      if (last4 != null && c.accountId != oldAccount) {
-        for (final x in _candidates.where((x) => x.message.last4 == last4)) {
-          x.accountId = c.accountId;
+      for (final MapEntry(key: last4, value: id) in changed.entries) {
+        for (final x in _candidates.where((x) => x != c)) {
+          x.useAccount(last4, id);
         }
       }
     });
-    if (last4 != null && c.accountId != oldAccount) {
-      await MessageImportService.rememberAccount(last4, c.accountId);
+    for (final MapEntry(key: last4, value: id) in changed.entries) {
+      await MessageImportService.rememberAccount(last4, id);
     }
   }
 
@@ -474,7 +487,7 @@ class _MessageImportScreenState extends State<MessageImportScreen>
       if (!mounted) return;
       final unsorted = result.added == 0
           ? 0
-          : chosen.where((c) => c.category == null).length;
+          : chosen.where((c) => c.lacksCategory).length;
       final added =
           'Added ${result.added} transaction${result.added == 1 ? '' : 's'}';
       _showMessage(
@@ -603,11 +616,11 @@ class _MessageImportScreenState extends State<MessageImportScreen>
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    if (_selected.any((c) => c.category == null))
+                    if (_selected.any((c) => c.lacksCategory))
                       Padding(
                         padding: const EdgeInsets.only(bottom: 8),
                         child: Text(
-                          '${_selected.where((c) => c.category == null).length}'
+                          '${_selected.where((c) => c.lacksCategory).length}'
                           ' without a category. You can choose it later.',
                           textAlign: TextAlign.center,
                           style: TextStyle(
@@ -667,17 +680,21 @@ class _MessageImportScreenState extends State<MessageImportScreen>
 
   /// The store it is from, or else the bank or card it was paid with.
   Widget _logoOf(ImportCandidate c) {
-    final store = OnlineStores.inText(c.description);
+    final store = c.isTransfer ? null : OnlineStores.inText(c.description);
     if (store != null) return StoreLogo(store, size: 36);
     final income = c.type == 'income';
     return BrandLogo(
       Brands.ofAccountId(
-        c.accountId,
+        c.accountId ?? c.toAccountId,
         accounts: _accounts,
         cards: _cards,
         loans: const [],
       ),
-      icon: income ? Icons.south_west : Icons.north_east,
+      icon: c.isTransfer
+          ? Icons.swap_horiz
+          : income
+          ? Icons.south_west
+          : Icons.north_east,
       color: income
           ? AppColors.income(context)
           : Theme.of(context).colorScheme.primary,
@@ -759,11 +776,28 @@ class _MessageImportScreenState extends State<MessageImportScreen>
     final selected = _selected.contains(c);
     final income = c.type == 'income';
     final muted = cs.onSurface.withValues(alpha: 0.6);
-    final account =
-        _accountName(c.accountId) ??
-        (c.message.last4 != null ? 'A/C ••${c.message.last4}' : 'No account');
+    final account = c.isTransfer
+        ? '${_accountName(c.accountId) ?? 'Another account'}'
+              ' → ${_accountName(c.toAccountId) ?? 'another account'}'
+        : _accountName(c.accountId) ??
+              (c.message.last4 != null
+                  ? 'A/C ••${c.message.last4}'
+                  : 'No account');
+    final saved = c.replaces;
     final warning = c.possibleDuplicate
         ? 'You may have already added this'
+        : c.isTransfer
+        ? c.halves.isEmpty
+              ? null
+              : saved != null
+              ? 'Looks like the other half of "${saved.title}", which you '
+                    'have already. They become one transfer.'
+              : c.sure
+              ? 'Two messages about one transfer'
+              : c.halves.length == 1
+              ? 'Card bill payment. It lowers what you owe on the card. Edit '
+                    'to choose where it was paid from.'
+              : 'Looks like a move between your own accounts'
         : c.message.looksLikeCardPayment
         ? 'Looks like a card bill payment. Adding it counts as income.'
         : null;
@@ -822,7 +856,11 @@ class _MessageImportScreenState extends State<MessageImportScreen>
                         ),
                         const SizedBox(width: 8),
                         Text(
-                          '${income ? '+' : '-'}${formatMoney(c.amount, widget.currency)}',
+                          '${c.isTransfer
+                              ? ''
+                              : income
+                              ? '+'
+                              : '-'}${formatMoney(c.amount, widget.currency)}',
                           style: TextStyle(
                             fontWeight: FontWeight.w800,
                             color: income ? AppColors.income(context) : null,
@@ -843,7 +881,9 @@ class _MessageImportScreenState extends State<MessageImportScreen>
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w600,
-                          color: AppColors.warning(context),
+                          color: c.sure && !c.possibleDuplicate
+                              ? muted
+                              : AppColors.warning(context),
                         ),
                       ),
                     ],
@@ -852,21 +892,43 @@ class _MessageImportScreenState extends State<MessageImportScreen>
                         Expanded(
                           child: Align(
                             alignment: Alignment.centerLeft,
-                            child: ActionChip(
-                              visualDensity: VisualDensity.compact,
-                              avatar: Icon(
-                                Icons.sell_outlined,
-                                size: 16,
-                                color: c.category == null ? muted : cs.primary,
-                              ),
-                              label: Text(
-                                c.category == null
-                                    ? 'Category later'
-                                    : [c.category!, ...c.tags].join(' · '),
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              onPressed: _saving ? null : () => _askCategory(c),
-                            ),
+                            child: c.isTransfer
+                                ? c.halves.isEmpty
+                                      ? const SizedBox.shrink()
+                                      : ActionChip(
+                                          visualDensity: VisualDensity.compact,
+                                          avatar: Icon(
+                                            Icons.call_split,
+                                            size: 16,
+                                            color: cs.primary,
+                                          ),
+                                          label: const Text('Not a transfer'),
+                                          onPressed: _saving
+                                              ? null
+                                              : () => _notATransfer(c),
+                                        )
+                                : ActionChip(
+                                    visualDensity: VisualDensity.compact,
+                                    avatar: Icon(
+                                      Icons.sell_outlined,
+                                      size: 16,
+                                      color: c.category == null
+                                          ? muted
+                                          : cs.primary,
+                                    ),
+                                    label: Text(
+                                      c.category == null
+                                          ? 'Category later'
+                                          : [
+                                              c.category!,
+                                              ...c.tags,
+                                            ].join(' · '),
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                    onPressed: _saving
+                                        ? null
+                                        : () => _askCategory(c),
+                                  ),
                           ),
                         ),
                         IconButton(
@@ -957,6 +1019,26 @@ class _EditSheetState extends State<_EditSheet> {
   );
   late String _type = widget.candidate.type;
   late String? _accountId = widget.candidate.accountId;
+  late String? _toAccountId = widget.candidate.toAccountId;
+
+  /// Whether the message is about money coming in, so its account is where a
+  /// transfer goes.
+  late final bool _moneyIn = widget.candidate.message.type == 'income';
+
+  void _setType(String type) {
+    if (type == _type) return;
+    final was = _type;
+    setState(() {
+      _type = type;
+      if (_moneyIn && type == 'transfer') {
+        _toAccountId = _accountId;
+        _accountId = null;
+      } else if (_moneyIn && was == 'transfer') {
+        _accountId = _toAccountId;
+        _toAccountId = null;
+      }
+    });
+  }
 
   @override
   void dispose() {
@@ -971,7 +1053,8 @@ class _EditSheetState extends State<_EditSheet> {
       ..description = _description.text.trim()
       ..amount = double.parse(_amount.text)
       ..type = _type
-      ..accountId = _accountId;
+      ..accountId = _accountId
+      ..toAccountId = _type == 'transfer' ? _toAccountId : null;
     Navigator.pop(context, true);
   }
 
@@ -979,6 +1062,9 @@ class _EditSheetState extends State<_EditSheet> {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final last4 = widget.candidate.message.last4;
+    final remembered = last4 == null
+        ? 'Its balance is updated when you add this'
+        : 'Remembered for messages about ••$last4';
     return AppBottomSheetShell(
       title: 'Edit transaction',
       footer: FilledButton(
@@ -992,15 +1078,19 @@ class _EditSheetState extends State<_EditSheet> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              SegmentedButton<String>(
-                segments: const [
-                  ButtonSegment(value: 'expense', label: Text('Expense')),
-                  ButtonSegment(value: 'income', label: Text('Income')),
-                ],
-                selected: {_type},
-                onSelectionChanged: (v) => setState(() => _type = v.first),
-              ),
-              const SizedBox(height: 16),
+              // One that was put together goes back to its messages instead.
+              if (widget.candidate.halves.isEmpty) ...[
+                SegmentedButton<String>(
+                  segments: const [
+                    ButtonSegment(value: 'expense', label: Text('Expense')),
+                    ButtonSegment(value: 'income', label: Text('Income')),
+                    ButtonSegment(value: 'transfer', label: Text('Transfer')),
+                  ],
+                  selected: {_type},
+                  onSelectionChanged: (v) => _setType(v.first),
+                ),
+                const SizedBox(height: 16),
+              ],
               TextFormField(
                 controller: _description,
                 decoration: const InputDecoration(
@@ -1025,61 +1115,32 @@ class _EditSheetState extends State<_EditSheet> {
                     : null,
               ),
               const SizedBox(height: 16),
-              DropdownButtonFormField<String?>(
-                initialValue: _accountId,
-                isExpanded: true,
-                decoration: InputDecoration(
-                  labelText: 'Account or card',
-                  helperText: last4 == null
-                      ? 'Its balance is updated when you add this'
-                      : 'Remembered for messages about ••$last4',
-                  border: const OutlineInputBorder(),
+              if (_type == 'transfer') ...[
+                _accountField(
+                  'From',
+                  _accountId,
+                  (v) => setState(() => _accountId = v),
+                  helper: _moneyIn ? null : remembered,
                 ),
-                items: [
-                  const DropdownMenuItem(child: Text('No account')),
-                  for (final a in widget.accounts)
-                    DropdownMenuItem(
-                      value: a.id,
-                      child: Row(
-                        children: [
-                          BrandLogo.small(
-                            Brands.ofAccount(a),
-                            icon: a.icon,
-                            color: a.color,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              a.name,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  for (final c in widget.cards)
-                    DropdownMenuItem(
-                      value: 'card_${c.id}',
-                      child: Row(
-                        children: [
-                          BrandLogo.small(
-                            Brands.ofCard(c),
-                            icon: Icons.credit_card,
-                            color: const Color(0xFF9C27B0),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              '${c.name} (credit card)',
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                ],
-                onChanged: (v) => _accountId = v,
-              ),
+                const SizedBox(height: 16),
+                _accountField(
+                  'To',
+                  _toAccountId,
+                  (v) => setState(() => _toAccountId = v),
+                  helper: _moneyIn ? remembered : null,
+                  validator: (v) => v == null && _accountId == null
+                      ? 'Choose at least one account'
+                      : v != null && v == _accountId
+                      ? 'Choose another account than the one it came from'
+                      : null,
+                ),
+              ] else
+                _accountField(
+                  'Account or card',
+                  _accountId,
+                  (v) => _accountId = v,
+                  helper: remembered,
+                ),
               const SizedBox(height: 16),
               Text(
                 'From ${widget.candidate.message.sender}',
@@ -1099,4 +1160,64 @@ class _EditSheetState extends State<_EditSheet> {
       ),
     );
   }
+
+  Widget _accountField(
+    String label,
+    String? value,
+    ValueChanged<String?> onChanged, {
+    String? helper,
+    String? Function(String?)? validator,
+  }) => DropdownButtonFormField<String?>(
+    // The two of a transfer can trade places.
+    key: ValueKey('$_type $label'),
+    initialValue: value,
+    isExpanded: true,
+    validator: validator,
+    decoration: InputDecoration(
+      labelText: label,
+      helperText: helper,
+      border: const OutlineInputBorder(),
+    ),
+    items: [
+      DropdownMenuItem(
+        child: Text(_type == 'transfer' ? 'Another account' : 'No account'),
+      ),
+      for (final a in widget.accounts)
+        DropdownMenuItem(
+          value: a.id,
+          child: Row(
+            children: [
+              BrandLogo.small(
+                Brands.ofAccount(a),
+                icon: a.icon,
+                color: a.color,
+              ),
+              const SizedBox(width: 8),
+              Expanded(child: Text(a.name, overflow: TextOverflow.ellipsis)),
+            ],
+          ),
+        ),
+      for (final c in widget.cards)
+        DropdownMenuItem(
+          value: 'card_${c.id}',
+          child: Row(
+            children: [
+              BrandLogo.small(
+                Brands.ofCard(c),
+                icon: Icons.credit_card,
+                color: const Color(0xFF9C27B0),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '${c.name} (credit card)',
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ),
+        ),
+    ],
+    onChanged: onChanged,
+  );
 }

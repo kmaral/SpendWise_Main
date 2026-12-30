@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../data/brands.dart';
 import '../data/indian_banks.dart';
+import '../data/ready_categories.dart';
 import '../data/stock_brokers.dart';
 import 'brand_logo.dart';
 import 'logo_image.dart';
@@ -42,6 +43,13 @@ class LogoPicker extends StatefulWidget {
     for (final MapEntry(:key, :value) in names.entries) 'pictures/$key': value,
   };
 
+  /// The pictures of the categories in the group called [name].
+  static Map<String, String> _ready(String name) => {
+    for (final g in readyCategories)
+      if (g.name == name)
+        for (final r in g.categories) r.logo: r.name,
+  };
+
   static Map<String, String> _companies(Iterable<String> names) {
     final found = <String, String>{};
     for (final name in names) {
@@ -63,7 +71,7 @@ class LogoPicker extends StatefulWidget {
     'gift': 'Gift',
     'cash': 'Cash',
     'farming': 'Farming',
-  });
+  })..addAll(_ready('Income & Refunds'));
 
   static final _expense = _pictures(const {
     'groceries': 'Groceries',
@@ -107,7 +115,7 @@ class LogoPicker extends StatefulWidget {
     'movies': 'Movies',
     'beauty': 'Beauty',
     'haircut': 'Haircut',
-  });
+  })..addAll(_ready('Day-to-Day & Bills'));
 
   static final _stores = <String, String>{
     for (final MapEntry(key: name, value: id) in storeLogos.entries)
@@ -134,6 +142,7 @@ class LogoPicker extends StatefulWidget {
           'retirement': 'Retirement',
           'insurance': 'Insurance',
         }),
+        ..._ready('Investments & Savings'),
         ..._companies(stockBrokers.values.first),
         ..._companies(['Kuvera', 'smallcase', 'ET Money', 'Scripbox']),
         ..._banks,
@@ -143,6 +152,7 @@ class LogoPicker extends StatefulWidget {
       name: 'Credit Cards',
       logos: {
         ..._pictures(const {'credit_card': 'Credit card'}),
+        ..._ready('Cards'),
         for (final name in _networks) 'brands/${serviceLogos[name]}': name,
         ..._companies([
           'HDFC Bank',
@@ -174,6 +184,7 @@ class LogoPicker extends StatefulWidget {
           'emi': 'EMI',
           'tax': 'Tax',
         }),
+        ..._ready('Loans & EMIs'),
         ..._companies([
           'Bajaj Finserv',
           'Tata Capital',
@@ -197,6 +208,7 @@ class LogoPicker extends StatefulWidget {
       name: 'UPI',
       logos: {
         ..._pictures(const {'upi': 'UPI', 'transfer': 'Transfer'}),
+        ..._ready('Payments & Transfers'),
         ..._companies([
           'BHIM',
           'Google Pay',
@@ -223,21 +235,25 @@ class LogoPicker extends StatefulWidget {
     ),
     (
       name: 'Other',
-      logos: _pictures(const {
-        'family': 'Family',
-        'baby': 'Baby',
-        'pets': 'Pets',
-        'gift': 'Gift',
-        'party': 'Party',
-        'festival': 'Festival',
-        'worship': 'Worship',
-        'donation': 'Donation',
-        'flowers': 'Flowers',
-        'music': 'Music',
-        'games': 'Games',
-        'sports': 'Sports',
-        'other': 'Other',
-      }),
+      logos: {
+        ..._ready('Other & Adjustments'),
+        ..._pictures(const {
+          'family': 'Family',
+          'baby': 'Baby',
+          'pets': 'Pets',
+          'gift': 'Gift',
+          'party': 'Party',
+          'festival': 'Festival',
+          'worship': 'Worship',
+          'donation': 'Donation',
+          'flowers': 'Flowers',
+          'music': 'Music',
+          'games': 'Games',
+          'sports': 'Sports',
+          'other': 'Other',
+          'uncategorized': 'Not sorted',
+        }),
+      },
     ),
   ];
 

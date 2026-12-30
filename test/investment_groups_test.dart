@@ -256,7 +256,7 @@ void main() {
     // Deleting the last of a kind goes back to all.
     await tap(tester, find.text('RD one'));
     await tap(tester, find.text('Delete'));
-    await tap(tester, find.widgetWithText(FilledButton, 'Delete'));
+    await tap(tester, find.widgetWithText(TextButton, 'Delete'));
     expect(find.textContaining('Recurring Deposit'), findsNothing);
     expect(find.text('PORTFOLIO VALUE'), findsOneWidget);
     expect(find.text('₹17,400'), findsOneWidget);

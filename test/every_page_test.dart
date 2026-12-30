@@ -21,11 +21,16 @@ import 'package:spendwise/screens/payment_methods/payment_methods_screens.dart';
 import 'package:spendwise/screens/reports/payment_method_report_screen.dart';
 import 'package:spendwise/screens/reports/reports_screen.dart';
 import 'package:spendwise/screens/settings/notification_settings_screen.dart';
+import 'package:spendwise/screens/settings/backup_screen.dart';
 import 'package:spendwise/screens/settings/settings_screen.dart';
 import 'package:spendwise/screens/sms/message_import_screen.dart';
+import 'package:spendwise/screens/transactions/repeating_screen.dart';
+import 'package:spendwise/screens/transactions/statement_screen.dart';
+import 'package:spendwise/screens/transactions/transaction_search_screen.dart';
 import 'package:spendwise/screens/transactions/transactions_screens.dart';
 import 'package:spendwise/screens/upi/upi_reports_screen.dart';
 import 'package:spendwise/theme/app_theme.dart';
+import 'package:spendwise/utils/repeats.dart';
 import 'package:spendwise/widgets/app_logo.dart';
 
 import 'dashboard_sections_test.dart' show everySection;
@@ -287,6 +292,23 @@ void main() {
       'notifications': () =>
           NotificationSettingsScreen(loans: l, creditCards: cc, currency: c),
       'settings': () => const SettingsScreen(currency: c),
+      'backup': () => const BackupScreen(currency: c),
+      'repeating': () => const RepeatingScreen(currency: c),
+      'repeat': () => AddTransactionScreen(
+        categories: cat,
+        currency: c,
+        repeatOnly: true,
+      ),
+      'search': () => TransactionSearchScreen(
+        transactions: t,
+        categories: cat,
+        currency: c,
+        onChanged: () {},
+      ),
+      'statement': () => const StatementScreen(accountId: 'a', currency: c),
+      if (full)
+        'card statement': () =>
+            const StatementScreen(accountId: 'card_c', currency: c),
       'security': () => const SecuritySettingsScreen(),
       'set pin': () => const SetPinScreen(),
       'lock': () => AppLockScreen(onAuthenticated: () {}),
@@ -309,6 +331,19 @@ void main() {
           await DataManager.savePaymentMethods(pm);
           for (final i in inv) {
             await DataManager.saveInvestment(i);
+          }
+          await Repeats.load();
+          for (final (i, x) in t.take(6).indexed) {
+            await Repeats.save(
+              Repeat(
+                id: '$i',
+                template: x,
+                every: RepeatEvery.values[i % 4],
+                start: now.add(Duration(days: i - 1)),
+                auto: i > 1,
+                paused: i == 5,
+              ),
+            );
           }
           tester.view.physicalSize = const Size(360, 740);
           tester.view.devicePixelRatio = 1;
@@ -339,7 +374,10 @@ void main() {
           for (var i = 0; i < 12; i++) {
             await tester.pump(const Duration(milliseconds: 200));
           }
-          if (find.byType(AppBar).evaluate().isNotEmpty) {
+          if (name == 'search') {
+            await tester.enterText(find.byType(TextField), 'e');
+            await tester.pump(const Duration(milliseconds: 200));
+          } else if (find.byType(AppBar).evaluate().isNotEmpty) {
             expect(find.byType(LogoTitle), findsOneWidget);
           }
           // Scroll through everything.

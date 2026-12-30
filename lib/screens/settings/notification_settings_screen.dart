@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../../models/models.dart';
+import '../../services/budget_warnings.dart';
 import '../../services/notification_service.dart';
 import '../../services/reminders.dart';
 import '../../theme/app_colors.dart';
@@ -31,6 +32,8 @@ class NotificationSettingsScreen extends StatefulWidget {
 class _NotificationSettingsScreenState
     extends State<NotificationSettingsScreen> {
   ReminderSettings? _settings;
+  bool _budgetOn = true;
+  int _budgetAt = 80;
   bool _allowed = true;
   bool _canExactAlarm = true;
   late final AppLifecycleListener _lifecycle;
@@ -56,8 +59,13 @@ class _NotificationSettingsScreenState
 
   Future<void> _load() async {
     final settings = await ReminderSettings.load();
+    final (:on, :at) = await BudgetWarnings.settings();
     if (!mounted) return;
-    setState(() => _settings = settings);
+    setState(() {
+      _settings = settings;
+      _budgetOn = on;
+      _budgetAt = at;
+    });
     await _checkPermissions();
   }
 
@@ -93,10 +101,32 @@ class _NotificationSettingsScreenState
     });
   }
 
+  Future<void> _changeBudget({bool? on, int? at}) async {
+    if (on == true && !await _allow()) return;
+    setState(() {
+      _budgetOn = on ?? _budgetOn;
+      _budgetAt = at ?? _budgetAt;
+    });
+    await BudgetWarnings.save(on: _budgetOn, at: _budgetAt);
+  }
+
   Future<void> _toggle(Reminder r, bool on) async {
     if (!on) return _change(r, () => _settings!.on.remove(r));
+    if (!await _allow()) return;
+    _change(r, () => _settings!.on.add(r));
+    final (title, body) = _describe(r);
+    try {
+      await NotificationService.showReminderOn(r.index, title, body);
+    } catch (e) {
+      debugPrint('Reminder not confirmed: $e');
+    }
+    _checkPermissions();
+  }
+
+  /// Asks for notifications, and says so if they are blocked.
+  Future<bool> _allow() async {
     final allowed = await NotificationService.requestPermissions();
-    if (!mounted) return;
+    if (!mounted) return false;
     setState(() => _allowed = allowed);
     if (!allowed) {
       _say(
@@ -106,16 +136,8 @@ class _NotificationSettingsScreenState
           onPressed: openAppSettings,
         ),
       );
-      return;
     }
-    _change(r, () => _settings!.on.add(r));
-    final (title, body) = _describe(r);
-    try {
-      await NotificationService.showReminderOn(r.index, title, body);
-    } catch (e) {
-      debugPrint('Reminder not confirmed: $e');
-    }
-    _checkPermissions();
+    return allowed;
   }
 
   /// What the notification says when [r] is switched on.
@@ -324,6 +346,41 @@ class _NotificationSettingsScreenState
                   children: [
                     _beforeTile(Reminder.cards),
                     _timeTile(Reminder.cards),
+                  ],
+                ),
+                const SizedBox(height: 14),
+
+                // ── Budget ───────────────────────────────────────────────────
+                _NotifSection(
+                  icon: Icons.donut_large_outlined,
+                  color: const Color(0xFF00A888),
+                  title: 'Budget',
+                  subtitle: 'Warn when one runs out, and before it does',
+                  enabled: _budgetOn,
+                  onToggle: (v) => _changeBudget(on: v),
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                      child: Row(
+                        children: [
+                          const Expanded(child: Text('First warning at')),
+                          const SizedBox(width: 12),
+                          SegmentedButton<int>(
+                            showSelectedIcon: false,
+                            style: const ButtonStyle(
+                              visualDensity: VisualDensity.compact,
+                            ),
+                            segments: [
+                              for (final p in BudgetWarnings.choices)
+                                ButtonSegment(value: p, label: Text('$p%')),
+                            ],
+                            selected: {_budgetAt},
+                            onSelectionChanged: (v) =>
+                                _changeBudget(at: v.first),
+                          ),
+                        ],
+                      ),
+                    ),
                   ],
                 ),
               ],

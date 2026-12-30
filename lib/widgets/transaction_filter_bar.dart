@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
 
+import '../data/data_manager.dart';
 import '../models/models.dart';
+import '../screens/transactions/transaction_details.dart' show MoneySources;
 import '../utils/money_format.dart';
 import '../utils/transaction_filter.dart';
 import 'app_bottom_sheet.dart';
+import 'brand_logo.dart';
 
 /// Lets the user change [filter]. [transactions] is what the page shows
 /// without a filter: categories and tags come from there, so there is never
@@ -18,11 +21,15 @@ Future<TransactionFilter?> showTransactionFilter(
   context: context,
   isScrollControlled: true,
   backgroundColor: Colors.transparent,
-  builder: (_) => _FilterSheet(
-    initial: filter,
-    transactions: transactions,
-    currency: currency,
-    sources: sources,
+  // The amounts are typed in, so it stays above the keyboard.
+  builder: (context) => Padding(
+    padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+    child: _FilterSheet(
+      initial: filter,
+      transactions: transactions,
+      currency: currency,
+      sources: sources,
+    ),
   ),
 );
 
@@ -37,6 +44,9 @@ class TransactionFilterButton extends StatelessWidget {
   final String currency;
   final List<MoneySource> sources;
 
+  /// For on a coloured background.
+  final Color? color;
+
   const TransactionFilterButton({
     super.key,
     required this.filter,
@@ -44,6 +54,7 @@ class TransactionFilterButton extends StatelessWidget {
     required this.transactions,
     required this.currency,
     this.sources = MoneySource.values,
+    this.color,
   });
 
   @override
@@ -54,7 +65,7 @@ class TransactionFilterButton extends StatelessWidget {
       label: Text('${filter.count}'),
       child: const Icon(Icons.filter_list),
     ),
-    color: Theme.of(context).colorScheme.primary,
+    color: color ?? Theme.of(context).colorScheme.primary,
     onPressed: () async {
       final picked = await showTransactionFilter(
         context,
@@ -70,11 +81,13 @@ class TransactionFilterButton extends StatelessWidget {
 
 /// The filters in effect, each removable. Takes no room without any.
 class ActiveFilterChips extends StatelessWidget {
+  final String currency;
   final TransactionFilter filter;
   final ValueChanged<TransactionFilter> onChanged;
 
   const ActiveFilterChips({
     super.key,
+    required this.currency,
     required this.filter,
     required this.onChanged,
   });
@@ -83,6 +96,8 @@ class ActiveFilterChips extends StatelessWidget {
   Widget build(BuildContext context) {
     if (!filter.isActive) return const SizedBox.shrink();
     final source = filter.source;
+    String money(double v) =>
+        formatMoney(v, currency, decimals: v == v.roundToDouble() ? 0 : 2);
     return Align(
       alignment: Alignment.centerLeft,
       child: SingleChildScrollView(
@@ -97,6 +112,42 @@ class ActiveFilterChips extends StatelessWidget {
                 label: Text('Only ${source.label}'),
                 deleteButtonTooltipMessage: 'Show all sources',
                 onDeleted: () => onChanged(filter.withSource(null)),
+              ),
+            for (final type in filter.types)
+              InputChip(
+                label: Text(TransactionFilter.typeLabels[type]!),
+                deleteButtonTooltipMessage:
+                    'Remove ${TransactionFilter.typeLabels[type]}',
+                onDeleted: () => onChanged(filter.toggleType(type)),
+              ),
+            if (filter.hasAmount)
+              InputChip(
+                label: Text(switch ((filter.from, filter.to)) {
+                  (final from?, final to?) when from == to => money(from),
+                  (final from?, final to?) => '${money(from)} – ${money(to)}',
+                  (final from?, _) => 'From ${money(from)}',
+                  (_, final to) => 'Up to ${money(to!)}',
+                }),
+                deleteButtonTooltipMessage: 'Any amount',
+                onDeleted: () => onChanged(filter.withAmount(null, null)),
+              ),
+            for (final MapEntry(key: id, value: name)
+                in filter.accounts.entries)
+              InputChip(
+                avatar: const Icon(
+                  Icons.account_balance_wallet_outlined,
+                  size: 16,
+                ),
+                label: Text(name),
+                deleteButtonTooltipMessage: 'Remove $name',
+                onDeleted: () => onChanged(filter.toggleAccount(id, name)),
+              ),
+            for (final MapEntry(key: id, value: name) in filter.methods.entries)
+              InputChip(
+                avatar: const Icon(Icons.payment, size: 16),
+                label: Text(name),
+                deleteButtonTooltipMessage: 'Remove $name',
+                onDeleted: () => onChanged(filter.toggleMethod(id, name)),
               ),
             for (final name in filter.categories)
               InputChip(
@@ -142,6 +193,153 @@ class _FilterSheet extends StatefulWidget {
 
 class _FilterSheetState extends State<_FilterSheet> {
   late TransactionFilter _filter = widget.initial;
+  late final _from = TextEditingController(
+    text: editableNumber(widget.initial.from),
+  );
+  late final _to = TextEditingController(
+    text: editableNumber(widget.initial.to),
+  );
+
+  /// Known once they are loaded.
+  MoneySources? _sources;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSources();
+  }
+
+  @override
+  void dispose() {
+    _from.dispose();
+    _to.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadSources() async {
+    final (accounts, cards, loans, methods) = await (
+      DataManager.getAccounts(),
+      DataManager.getCreditCards(),
+      DataManager.getLoans(),
+      DataManager.getPaymentMethods(),
+    ).wait;
+    if (!mounted) return;
+    setState(
+      () => _sources = MoneySources(
+        accounts: accounts,
+        cards: cards,
+        loans: loans,
+        methods: methods,
+      ),
+    );
+  }
+
+  /// The accounts, cards and loans these transactions use, or that are chosen.
+  late final Set<String> _usedAccounts = {
+    ...widget.initial.accounts.keys,
+    for (final t in widget.transactions) ...TransactionFilter.accountsOf(t),
+  };
+  late final Set<String?> _usedMethods = {
+    ...widget.initial.methods.keys,
+    for (final t in widget.transactions) t.paymentMethodId,
+  };
+
+  void _setAmount() => setState(
+    () => _filter = _filter.withAmount(
+      double.tryParse(_from.text.replaceAll(',', '')),
+      double.tryParse(_to.text.replaceAll(',', '')),
+    ),
+  );
+
+  void _clear() {
+    _from.clear();
+    _to.clear();
+    setState(() => _filter = const TransactionFilter());
+  }
+
+  Widget _amountField(String label, TextEditingController controller) =>
+      TextField(
+        controller: controller,
+        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+        onChanged: (_) => _setAmount(),
+        decoration: InputDecoration(
+          labelText: label,
+          prefixText: widget.currency,
+          isDense: true,
+          border: const OutlineInputBorder(),
+        ),
+      );
+
+  Widget _chip(
+    String label, {
+    String? brand,
+    IconData? icon,
+    Color? color,
+    required bool selected,
+    required TransactionFilter Function() toggled,
+  }) => FilterChip(
+    avatar: icon == null || selected
+        ? null
+        : BrandLogo.small(
+            brand,
+            icon: icon,
+            color: color ?? Theme.of(context).colorScheme.primary,
+            size: 18,
+          ),
+    label: Text(label, overflow: TextOverflow.ellipsis),
+    selected: selected,
+    onSelected: (_) => setState(() => _filter = toggled()),
+  );
+
+  List<Widget> _accountChoices(MoneySources sources) {
+    final accounts = [
+      for (final a in sources.accounts) (a.id, a.name),
+      for (final c in sources.cards) ('card_${c.id}', c.name),
+      for (final l in sources.loans) ('loan_${l.id}', l.name),
+    ].where((a) => _usedAccounts.contains(a.$1)).toList();
+    final methods = [
+      for (final m in sources.methods)
+        if (_usedMethods.contains(m.id)) m,
+    ];
+    return [
+      // With just one there is nothing to choose.
+      if (accounts.length > 1 || _filter.accounts.isNotEmpty) ...[
+        _heading('Accounts, cards and loans'),
+        Wrap(
+          spacing: 8,
+          children: [
+            for (final (id, name) in accounts)
+              if (sources.of(id) case final s?)
+                _chip(
+                  name,
+                  brand: s.brand,
+                  icon: s.icon,
+                  color: s.color,
+                  selected: _filter.accounts.containsKey(id),
+                  toggled: () => _filter.toggleAccount(id, name),
+                ),
+          ],
+        ),
+      ],
+      if (methods.length > 1 || _filter.methods.isNotEmpty) ...[
+        _heading('Payment methods'),
+        Wrap(
+          spacing: 8,
+          children: [
+            for (final m in methods)
+              _chip(
+                m.name,
+                brand: sources.brandOf(m),
+                icon: m.icon,
+                color: m.color,
+                selected: _filter.methods.containsKey(m.id),
+                toggled: () => _filter.toggleMethod(m.id, m.name),
+              ),
+          ],
+        ),
+      ],
+    ];
+  }
 
   late final List<String> _categories = _mostUsed(
     widget.initial.categories,
@@ -242,7 +440,7 @@ class _FilterSheetState extends State<_FilterSheet> {
     final count = matching.length;
     return AppBottomSheetShell(
       title: 'Filter',
-      subtitle: 'Choose as many categories and tags as you like',
+      subtitle: 'Choose as many as you like',
       footer: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -250,9 +448,7 @@ class _FilterSheetState extends State<_FilterSheet> {
           Row(
             children: [
               TextButton(
-                onPressed: _filter.isActive
-                    ? () => setState(() => _filter = const TransactionFilter())
-                    : null,
+                onPressed: _filter.isActive ? _clear : null,
                 child: const Text('Clear'),
               ),
               const SizedBox(width: 8),
@@ -287,6 +483,19 @@ class _FilterSheetState extends State<_FilterSheet> {
                   ),
               ],
             ),
+            _heading('Type'),
+            Wrap(
+              spacing: 8,
+              children: [
+                for (final MapEntry(key: type, value: label)
+                    in TransactionFilter.typeLabels.entries)
+                  _chip(
+                    label,
+                    selected: _filter.types.contains(type),
+                    toggled: () => _filter.toggleType(type),
+                  ),
+              ],
+            ),
             _heading('Categories'),
             if (_categories.isEmpty)
               const Text('No transactions to choose from in this period')
@@ -295,10 +504,7 @@ class _FilterSheetState extends State<_FilterSheet> {
                 _categories,
                 _filter.categories,
                 _filter.toggleCategory,
-                others: TransactionFilter(
-                  source: _filter.source,
-                  tags: _filter.tags,
-                ),
+                others: _filter.anyCategory,
                 namesOf: (t) => [?TransactionFilter.categoryOf(t)],
               ),
             if (_tags.isNotEmpty) ...[
@@ -307,13 +513,22 @@ class _FilterSheetState extends State<_FilterSheet> {
                 _tags,
                 _filter.tags,
                 _filter.toggleTag,
-                others: TransactionFilter(
-                  source: _filter.source,
-                  categories: _filter.categories,
-                ),
+                others: _filter.anyTag,
                 namesOf: (t) => t.tags,
               ),
             ],
+            if (_sources case final sources?) ..._accountChoices(sources),
+            _heading('Amount'),
+            Padding(
+              padding: const EdgeInsets.only(top: 6, bottom: 6),
+              child: Row(
+                children: [
+                  Expanded(child: _amountField('From', _from)),
+                  const SizedBox(width: 12),
+                  Expanded(child: _amountField('Up to', _to)),
+                ],
+              ),
+            ),
           ],
         ),
       ),

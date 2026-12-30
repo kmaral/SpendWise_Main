@@ -57,6 +57,7 @@ void main() {
               id: 'c',
               name: 'Visa',
               creditLimit: 9,
+              outstandingAmount: 5,
               dueDate: DateTime(2027, 1, 20),
             ),
           ],
@@ -135,6 +136,27 @@ void main() {
     expect((await ReminderSettings.load()).before[Reminder.loans], 7);
     expect(planned(), {3000});
     expect(shown(), isEmpty);
+  });
+
+  test('a card with nothing to pay has no reminder', () async {
+    SharedPreferences.setMockInitialValues({'notif_card_enabled': true});
+    CreditCard card(String id, double owed) => CreditCard(
+      id: id,
+      name: id,
+      creditLimit: 9,
+      outstandingAmount: owed,
+      dueDate: DateTime(2027, 1, 20),
+    );
+    await refreshReminders(
+      loans: [],
+      cards: [card('paid', 0), card('owed', 5)],
+      currency: '₹',
+    );
+    final titles = [
+      for (final c in calls)
+        if (c.method == 'zonedSchedule') (c.arguments as Map)['title'],
+    ];
+    expect(titles, ['💳 Card Payment Due Soon: owed']);
   });
 
   test('all that are on are planned again when the app starts', () async {

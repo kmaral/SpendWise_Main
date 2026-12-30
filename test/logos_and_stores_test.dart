@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:spendwise/data/data_manager.dart';
 import 'package:spendwise/models/models.dart';
 import 'package:spendwise/screens/categories/categories_screens.dart';
+import 'package:spendwise/screens/categories/category_sheet.dart';
 import 'package:spendwise/screens/online/online_orders_screen.dart';
 import 'package:spendwise/screens/online/online_stores_screen.dart';
 import 'package:spendwise/screens/transactions/transactions_screens.dart';
@@ -88,7 +89,8 @@ void main() {
     expect(of('Netflix'), 'brands/netflix');
     expect(of('Petrol'), 'pictures/fuel');
     expect(of('Gas cylinder'), 'pictures/gas');
-    expect(of('Home loan'), 'pictures/home_loan');
+    expect(of('Home loan'), 'pictures/home_loan_emi');
+    expect(of('SBI home loan'), 'pictures/home_loan');
     expect(of('Others'), 'pictures/other');
     expect(of('Appa', icon: 'GasStation'), 'pictures/fuel');
     expect(of('Appa'), isNull);
@@ -118,9 +120,9 @@ void main() {
         AddTransactionScreen(categories: [category('Food')], currency: '₹'),
         text: scale,
       );
-      await tap(tester, find.text('Food').first);
-      expect(find.text('Odd'), findsWidgets);
-      await tap(tester, find.text('Add New Category').last);
+      await tap(tester, find.byType(CategoryField));
+      expect(find.text('Odd'), findsOneWidget);
+      await tap(tester, find.text('Add New Category'));
       expect(find.text('New Expense Category'), findsOneWidget);
       for (final g in groups) {
         expect(find.text(g), findsOneWidget, reason: g);

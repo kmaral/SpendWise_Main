@@ -219,17 +219,15 @@ void main() {
       await tester.tap(find.text('1 transaction needs a category'));
       await tester.pumpAndSettle();
       expect(find.text('Choose categories'), findsOneWidget);
-      await tester.tap(find.text('Add "Fuel"'));
+      const fuel = 'Fuel, Metro & FASTag';
+      await tester.tap(find.text('Add "$fuel"'));
       await tester.pumpAndSettle();
       expect(find.text('Choose a category'), findsOneWidget);
       // On the card and in full in the sheet.
       expect(find.textContaining('Rs.300 debited from A/c'), findsNWidgets(2));
-      await tester.ensureVisible(find.text('Add "Fuel"').last);
+      await tester.ensureVisible(find.text('Add "$fuel"').last);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Add "Fuel"').last);
-      await tester.pumpAndSettle();
-      expect(find.widgetWithText(TextFormField, 'Fuel'), findsOneWidget);
-      await tester.tap(find.widgetWithText(FilledButton, 'Add'));
+      await tester.tap(find.text('Add "$fuel"').last);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Save'));
       // Not pumpAndSettle: the snackbar would time out before we look.
@@ -238,10 +236,10 @@ void main() {
       }
 
       final saved = (await DataManager.getTransactions()).single;
-      expect((saved.category, saved.amount), ('Fuel', 300));
+      expect((saved.category, saved.amount), (fuel, 300));
       expect(
         (await DataManager.getCategories()).map((c) => c.name),
-        contains('Fuel'),
+        contains(fuel),
       );
       expect((await DataManager.getAccounts()).single.balance, 700);
       expect(find.text('All sorted'), findsOneWidget);

@@ -12,6 +12,8 @@ import 'dashboard/dashboard_skeleton.dart';
 import 'loans/loans_screens.dart';
 import 'payment_methods/payment_methods_screens.dart';
 import 'reports/reports_screen.dart';
+import 'transactions/repeating_screen.dart';
+import 'transactions/transaction_search_screen.dart';
 import 'transactions/transactions_screens.dart';
 import 'upi/upi_reports_screen.dart';
 import 'dashboard/net_worth_screen.dart';
@@ -20,14 +22,18 @@ import 'online/online_orders_screen.dart';
 import 'online/online_stores_screen.dart';
 import 'investments/investments_screen.dart';
 import 'reports/payment_method_report_screen.dart';
+import 'settings/backup_screen.dart';
 import 'settings/notification_settings_screen.dart';
 import 'settings/settings_screen.dart';
 import 'sms/message_import_screen.dart';
 import '../services/auth_service.dart';
+import '../services/backup.dart';
+import '../services/budget_warnings.dart';
 import '../services/reminders.dart';
 import '../services/sms_auto_sync.dart';
 import '../utils/period.dart';
 import '../utils/permission_utils.dart';
+import '../utils/repeats.dart';
 import '../widgets/app_bottom_sheet.dart';
 import '../widgets/app_logo.dart';
 import '../widgets/floating_nav_bar.dart';
@@ -102,14 +108,54 @@ class _MainScreenState extends State<MainScreen> {
   StreamSubscription<List<ConnectivityResult>>? _connectivitySubscription;
 
   late final VoidCallback _stopSmsSync;
+  late final AppLifecycleListener _lifecycle;
 
   @override
   void initState() {
     super.initState();
-    _loadData();
+    _loadData().then((_) => _daily());
     _setupRealtimeListeners();
     _checkConnectivity();
     _stopSmsSync = SmsAutoSync.attach(_onSmsSynced);
+    _lifecycle = AppLifecycleListener(onResume: _daily);
+    DataManager.changes.addListener(_loadData);
+    Repeats.all.addListener(_addRepeats);
+  }
+
+  /// What the app does by itself on a day it is opened.
+  Future<void> _daily() async {
+    await AutoBackups.daily();
+    await _addRepeats();
+  }
+
+  Future<void> _addRepeats() async {
+    if (!mounted) return;
+    try {
+      final added = await Repeats.addDue();
+      if (added == 0 || !mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '$added repeating transaction${added == 1 ? '' : 's'} added',
+          ),
+          action: SnackBarAction(label: 'See', onPressed: _openRepeating),
+        ),
+      );
+    } catch (e) {
+      // Tried again the next time the app is opened.
+      debugPrint('Repeating transactions not added: $e');
+    }
+  }
+
+  void _openRepeating() {
+    // The snackbar can outlive this page.
+    if (!mounted) return;
+    Navigator.push(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => RepeatingScreen(currency: widget.currency),
+      ),
+    );
   }
 
   void _onSmsSynced(SmsSyncResult result) {
@@ -128,6 +174,9 @@ class _MainScreenState extends State<MainScreen> {
   @override
   void dispose() {
     _stopSmsSync();
+    _lifecycle.dispose();
+    DataManager.changes.removeListener(_loadData);
+    Repeats.all.removeListener(_addRepeats);
     _transactionsSubscription?.cancel();
     _categoriesSubscription?.cancel();
     _loansSubscription?.cancel();
@@ -148,6 +197,7 @@ class _MainScreenState extends State<MainScreen> {
           setState(() {
             _transactions = transactions;
           });
+          _checkBudgets();
         }
       });
     }
@@ -159,6 +209,7 @@ class _MainScreenState extends State<MainScreen> {
           setState(() {
             _categories = categories;
           });
+          _checkBudgets();
         }
       });
     }
@@ -253,6 +304,15 @@ class _MainScreenState extends State<MainScreen> {
     ).catchError((Object e) => debugPrint('Reminders not refreshed: $e'));
   }
 
+  void _checkBudgets() {
+    if (_isFirstLoad) return;
+    BudgetWarnings.check(
+      _categories,
+      _transactions,
+      currency: widget.currency,
+    );
+  }
+
   Future<void> _loadData() async {
     final results = await Future.wait([
       DataManager.getTransactions(),
@@ -275,6 +335,7 @@ class _MainScreenState extends State<MainScreen> {
         _isFirstLoad = false;
       });
       _refreshReminders();
+      _checkBudgets();
     }
   }
 
@@ -338,6 +399,25 @@ class _MainScreenState extends State<MainScreen> {
           ),
         ),
         elevation: 0,
+        actions: [
+          IconButton(
+            tooltip: 'Search transactions',
+            icon: const Icon(Icons.search, color: Colors.white),
+            onPressed: _isFirstLoad
+                ? null
+                : () => Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => TransactionSearchScreen(
+                        transactions: _transactions,
+                        categories: _categories,
+                        currency: widget.currency,
+                        onChanged: _loadData,
+                      ),
+                    ),
+                  ),
+          ),
+        ],
       ),
       body: Column(
         children: [
@@ -587,6 +667,14 @@ class _MainScreenState extends State<MainScreen> {
                   },
                 ),
                 _MoreMenuItem(
+                  icon: Icons.event_repeat,
+                  label: 'Repeating',
+                  onTap: () {
+                    Navigator.pop(context);
+                    _openRepeating();
+                  },
+                ),
+                _MoreMenuItem(
                   icon: Icons.payment,
                   label: 'Payment\nMethods',
                   onTap: () async {
@@ -689,6 +777,22 @@ class _MainScreenState extends State<MainScreen> {
                           loans: _loans,
                           creditCards: _creditCards,
                           currency: widget.currency,
+                        ),
+                      ),
+                    );
+                  },
+                ),
+                _MoreMenuItem(
+                  icon: Icons.settings_backup_restore,
+                  label: 'Backup',
+                  onTap: () {
+                    Navigator.pop(context);
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute<void>(
+                        builder: (_) => BackupScreen(
+                          currency: widget.currency,
+                          onSettingsChanged: widget.onSettingsChanged,
                         ),
                       ),
                     );

@@ -5,6 +5,7 @@ import '../../data/data_manager.dart';
 import '../../models/models.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/money_format.dart';
+import '../../utils/recently_deleted.dart';
 import '../../widgets/app_logo.dart';
 import '../../widgets/brand_logo.dart';
 import '../../widgets/online_store.dart';
@@ -27,6 +28,10 @@ class TransactionGroupScreen extends StatefulWidget {
   final IconData icon;
   final Color? color;
 
+  /// Whether the total leaves out money that came in, as for a UPI app. It is
+  /// still in the list.
+  final bool spentOnly;
+
   /// Called after a transaction opened from here may have changed.
   final VoidCallback? onChanged;
 
@@ -42,6 +47,7 @@ class TransactionGroupScreen extends StatefulWidget {
     this.color,
     this.brand,
     this.logo,
+    this.spentOnly = false,
     this.onChanged,
   });
 
@@ -55,7 +61,8 @@ class TransactionGroupScreen extends StatefulWidget {
   State<TransactionGroupScreen> createState() => _TransactionGroupScreenState();
 }
 
-class _TransactionGroupScreenState extends State<TransactionGroupScreen> {
+class _TransactionGroupScreenState extends State<TransactionGroupScreen>
+    with ReloadsRestored {
   // Kept here rather than read from the widget: this is a pushed route, so
   // the list it was opened with never refreshes on its own.
   late List<Transaction> _shown = _pick(widget.transactions);
@@ -75,6 +82,11 @@ class _TransactionGroupScreenState extends State<TransactionGroupScreen> {
         ),
       ),
     );
+    await reloadRestored();
+  }
+
+  @override
+  Future<void> reloadRestored() async {
     widget.onChanged?.call();
     final latest = await DataManager.getTransactions();
     // Firestore reads come back empty when they fail; keep what was shown.
@@ -93,7 +105,7 @@ class _TransactionGroupScreenState extends State<TransactionGroupScreen> {
     final income = _sum('income'), expense = _sum('expense');
     final mixed = income > 0 && expense > 0;
     final total = mixed
-        ? income - expense
+        ? (widget.spentOnly ? expense : income - expense)
         : income + expense > 0
         ? income + expense
         : _sum('transfer');
@@ -153,8 +165,10 @@ class _TransactionGroupScreenState extends State<TransactionGroupScreen> {
                 if (mixed) ...[
                   const SizedBox(height: 4),
                   Text(
-                    'Income ${formatMoney(income, widget.currency, decimals: 0)}'
-                    ' • Expense ${formatMoney(expense, widget.currency, decimals: 0)}',
+                    widget.spentOnly
+                        ? 'Paid'
+                        : 'Income ${formatMoney(income, widget.currency, decimals: 0)}'
+                              ' • Expense ${formatMoney(expense, widget.currency, decimals: 0)}',
                     textAlign: TextAlign.center,
                     style: TextStyle(fontSize: 13, color: faded),
                   ),

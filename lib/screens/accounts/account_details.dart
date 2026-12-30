@@ -7,6 +7,7 @@ import '../../widgets/brand_logo.dart';
 import '../../widgets/details_sheet.dart';
 import '../../widgets/soft_panel.dart';
 import '../cards/card_details.dart' show lastDigits;
+import '../transactions/statement_screen.dart';
 import 'accounts_screens.dart';
 
 /// Such as "Bank" or "Fixed deposit".
@@ -55,7 +56,7 @@ class AccountRow extends StatelessWidget {
   }
 }
 
-enum _AccountAction { edit, copy }
+enum _AccountAction { transactions, edit, copy }
 
 /// Shows everything known about [account], and opens it to edit or copy when
 /// asked. Returns whether it may have changed.
@@ -91,6 +92,12 @@ Future<bool> openAccount(
     ],
     actions: const [
       (
+        value: _AccountAction.transactions,
+        label: 'Transactions',
+        icon: Icons.receipt_long_outlined,
+        danger: false,
+      ),
+      (
         value: _AccountAction.edit,
         label: 'Edit',
         icon: Icons.edit_outlined,
@@ -108,7 +115,9 @@ Future<bool> openAccount(
   await Navigator.push<Object?>(
     context,
     MaterialPageRoute<Object?>(
-      builder: (_) => action == _AccountAction.edit
+      builder: (_) => action == _AccountAction.transactions
+          ? StatementScreen(accountId: a.id, currency: currency)
+          : action == _AccountAction.edit
           ? EditAccountScreen(
               account: a,
               currency: currency,

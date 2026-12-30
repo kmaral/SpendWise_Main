@@ -11,6 +11,8 @@ import '../../theme/app_customization.dart';
 import '../../widgets/transaction_filter_bar.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/money_format.dart';
+import '../../utils/recently_deleted.dart';
+import '../../utils/spending.dart';
 import '../../utils/transaction_filter.dart';
 import '../transactions/transaction_group_screen.dart';
 
@@ -32,7 +34,10 @@ class PaymentMethodReportScreen extends StatefulWidget {
 }
 
 class _PaymentMethodReportScreenState extends State<PaymentMethodReportScreen>
-    with PeriodPage {
+    with PeriodPage, ReloadsRestored {
+  @override
+  void reloadRestored() => _loadData();
+
   @override
   PeriodArea get periodArea => PeriodArea.dashboard;
 
@@ -92,32 +97,28 @@ class _PaymentMethodReportScreenState extends State<PaymentMethodReportScreen>
 
   /// What was paid with each method and card, by kind, the most first.
   Map<String, List<_Paid>> _byType() {
-    final amounts = <String, double>{}, counts = <String, int>{};
+    final byKey = <String, List<Transaction>>{};
     for (final t in _unfiltered.where(_filter.matches)) {
-      final key = _paidWith(t)!;
-      amounts[key] = (amounts[key] ?? 0) + t.amount;
-      counts[key] = (counts[key] ?? 0) + 1;
+      byKey.putIfAbsent(_paidWith(t)!, () => []).add(t);
     }
     final paid = [
       for (final m in _paymentMethods)
-        if (counts[m.id] case final count?)
+        if (byKey[m.id] case final of?)
           _Paid(
             key: m.id,
             name: m.name.isEmpty ? m.displayInfo : m.name,
             type: m.type,
             brand: Brands.ofMethod(m, accounts: _accounts, cards: _cards),
-            amount: amounts[m.id]!,
-            count: count,
+            transactions: of,
           ),
       for (final c in _cards)
-        if (counts['card_${c.id}'] case final count?)
+        if (byKey['card_${c.id}'] case final of?)
           _Paid(
             key: 'card_${c.id}',
             name: c.name,
             type: 'credit_card',
             brand: Brands.ofCard(c),
-            amount: amounts['card_${c.id}']!,
-            count: count,
+            transactions: of,
           ),
     ]..sort((a, b) => b.amount.compareTo(a.amount));
     return {
@@ -152,7 +153,7 @@ class _PaymentMethodReportScreenState extends State<PaymentMethodReportScreen>
     final byType = _byType();
     final all = byType.values.expand((of) => of);
     final grandTotal = all.fold(0.0, (sum, p) => sum + p.amount);
-    final grandCount = all.fold(0, (sum, p) => sum + p.count);
+    final grandCount = all.fold(0, (sum, p) => sum + p.transactions.length);
 
     return Scaffold(
       appBar: AppBar(
@@ -174,6 +175,7 @@ class _PaymentMethodReportScreenState extends State<PaymentMethodReportScreen>
             ),
           ),
           ActiveFilterChips(
+            currency: widget.currency,
             filter: _filter,
             onChanged: (f) => setState(() => _filter = f),
           ),
@@ -201,7 +203,7 @@ class _PaymentMethodReportScreenState extends State<PaymentMethodReportScreen>
                     ),
                     children: [
                       GlassCard(
-                        label: 'Total transactions',
+                        label: 'Total paid',
                         count: '$grandCount txn${grandCount == 1 ? '' : 's'}',
                         amount: formatMoney(grandTotal, widget.currency),
                         parts: [
@@ -233,8 +235,6 @@ class _PaymentMethodReportScreenState extends State<PaymentMethodReportScreen>
   Widget _buildType(String type, List<_Paid> of, double grandTotal) {
     final (title, icon, color) = _kindOf(type);
     final amount = of.fold(0.0, (sum, p) => sum + p.amount);
-    final count = of.fold(0, (sum, p) => sum + p.count);
-    String times(int n) => '$n transaction${n == 1 ? '' : 's'}';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -245,7 +245,7 @@ class _PaymentMethodReportScreenState extends State<PaymentMethodReportScreen>
               SoftRow(
                 logo: BrandLogo(null, icon: icon, color: color, size: 42),
                 title: title,
-                caption: times(count),
+                caption: paymentsIn(of.expand((p) => p.transactions)),
                 amount: AmountAndNote(
                   formatMoney(amount, widget.currency),
                   note: grandTotal > 0
@@ -265,7 +265,7 @@ class _PaymentMethodReportScreenState extends State<PaymentMethodReportScreen>
                       size: 34,
                     ),
                     title: p.name,
-                    caption: times(p.count),
+                    caption: paymentsIn(p.transactions),
                     amount: Text(
                       formatMoney(p.amount, widget.currency),
                       style: const TextStyle(fontWeight: FontWeight.w600),
@@ -305,6 +305,7 @@ class _PaymentMethodReportScreenState extends State<PaymentMethodReportScreen>
           currency: widget.currency,
           icon: icon,
           brand: brand,
+          spentOnly: true,
           onChanged: widget.onChanged,
         ),
       ),
@@ -320,15 +321,16 @@ class _Paid {
   final String name;
   final String type;
   final String? brand;
-  final double amount;
-  final int count;
+  final List<Transaction> transactions;
 
-  const _Paid({
+  /// Without money that came in: that belongs to the account.
+  final double amount;
+
+  _Paid({
     required this.key,
     required this.name,
     required this.type,
     required this.brand,
-    required this.amount,
-    required this.count,
-  });
+    required this.transactions,
+  }) : amount = totalOf(transactions, 'expense');
 }

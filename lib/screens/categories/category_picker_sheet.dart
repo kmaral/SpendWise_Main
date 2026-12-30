@@ -1,14 +1,18 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
+import '../../data/ready_categories.dart';
 import '../../models/models.dart';
+import '../../services/message_import_service.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/money_format.dart';
 import '../../widgets/app_bottom_sheet.dart';
+import '../../widgets/logo_image.dart';
 import '../../widgets/online_store.dart';
 import '../../widgets/tag_picker.dart';
 import '../transactions/transactions_screens.dart'
-    show showQuickAddCategoryDialog;
+    show saveNewCategory, showCategorySaveError, showQuickAddCategoryDialog;
+import 'category_sheet.dart';
 
 /// A transaction shown above the categories, so the user can recognise it.
 class PickerTransaction {
@@ -119,14 +123,51 @@ class _CategoryPickerSheetState extends State<_CategoryPickerSheet> {
     if (mounted) _select(created.name);
   }
 
+  bool _saving = false;
+
+  /// Adds the one the app has for what was suggested.
+  Future<void> _use(ReadyCategory ready) async {
+    if (_saving) return;
+    _saving = true;
+    final created = ready.create(
+      widget.type,
+      id: DateTime.now().millisecondsSinceEpoch.toString(),
+    );
+    try {
+      await saveNewCategory(created);
+      _add(created);
+      if (mounted) _select(created.name);
+    } catch (_) {
+      if (mounted) showCategorySaveError(context);
+    } finally {
+      _saving = false;
+    }
+  }
+
+  Future<void> _more() async {
+    final chosen = await showCategorySheet(
+      context,
+      type: widget.type,
+      categories: _categories,
+      selected: _selected,
+    );
+    if (chosen == null) return;
+    if (!_categories.any((c) => c.id == chosen.id)) _add(chosen);
+    if (mounted) _select(chosen.name);
+  }
+
   @override
   Widget build(BuildContext context) {
     final missing =
-        _categories.any(
-          (c) => c.name.toLowerCase() == widget.missing?.toLowerCase(),
-        )
-        ? null
-        : widget.missing;
+        MessageImportService.findCategory(
+              _categories,
+              widget.missing,
+              widget.type,
+            ) ==
+            null
+        ? widget.missing
+        : null;
+    final ready = ReadyCategory.answering(missing, widget.type);
     final category = _category;
     return AppBottomSheetShell(
       title: 'Choose a category',
@@ -167,10 +208,28 @@ class _CategoryPickerSheetState extends State<_CategoryPickerSheet> {
                     selected: c.name == _selected,
                     onSelected: (_) => _select(c.name),
                   ),
+                if (ready != null)
+                  ActionChip(
+                    avatar: LogoImage(
+                      ready.logo,
+                      name: ready.name,
+                      color: Color(ready.color),
+                      size: 20,
+                      small: true,
+                    ),
+                    label: Text('Add "${ready.name}"'),
+                    onPressed: () => _use(ready),
+                  )
+                else if (missing != null)
+                  ActionChip(
+                    avatar: const Icon(Icons.add, size: 16),
+                    label: Text('Add "$missing"'),
+                    onPressed: () => _create(missing),
+                  ),
                 ActionChip(
-                  avatar: const Icon(Icons.add, size: 16),
-                  label: Text(missing != null ? 'Add "$missing"' : 'Add new'),
-                  onPressed: () => _create(missing ?? ''),
+                  avatar: const Icon(Icons.apps, size: 16),
+                  label: const Text('More categories'),
+                  onPressed: _more,
                 ),
               ],
             ),

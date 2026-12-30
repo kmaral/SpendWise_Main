@@ -17,6 +17,7 @@ import '../../widgets/glass_card.dart';
 import '../../widgets/soft_panel.dart';
 import '../../utils/loan_math.dart';
 import '../../utils/money_format.dart';
+import '../../utils/recently_deleted.dart';
 import '../../utils/save_once.dart';
 import 'loan_details.dart';
 import 'loan_report_screen.dart';
@@ -119,7 +120,11 @@ class LoansScreen extends StatefulWidget {
   State<LoansScreen> createState() => _LoansScreenState();
 }
 
-class _LoansScreenState extends State<LoansScreen> {
+class _LoansScreenState extends State<LoansScreen>
+    with ReloadsRestored {
+  @override
+  void reloadRestored() => _refresh();
+
   String _statusFilter = 'active';
 
   /// The bank to show, by its group's key; null for all.
@@ -1355,36 +1360,21 @@ class _EditLoanScreenState extends State<EditLoanScreen> with SaveOnce {
   }
 
   Future<void> _delete() async {
-    final confirm = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Delete Loan'),
-        content: const Text('Are you sure?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(
-              'Delete',
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
-            ),
-          ),
-        ],
-      ),
+    final linked = await linkedTransactions(
+      accountId: 'loan_${widget.loan.id}',
     );
-
-    if (confirm == true) {
-      await DataManager.deleteLoan(widget.loan.id);
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('Loan deleted')));
-        Navigator.pop(context);
-      }
-    }
+    if (!mounted) return;
+    final confirmed = await confirmDelete(
+      context,
+      kind: DeletedKind.loan,
+      name: widget.loan.name,
+      linked: linked,
+    );
+    if (!confirmed) return;
+    final deleted = await RecentlyDeleted.loan(widget.loan);
+    if (!mounted) return;
+    showDeleted(context, [deleted]);
+    Navigator.pop(context);
   }
 }
 

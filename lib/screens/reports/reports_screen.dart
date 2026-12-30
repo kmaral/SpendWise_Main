@@ -16,6 +16,7 @@ import '../../theme/app_customization.dart';
 import '../../widgets/transaction_filter_bar.dart';
 import '../../utils/money_format.dart';
 import '../../utils/period.dart';
+import '../../utils/spending.dart';
 import '../../utils/transaction_filter.dart';
 import '../../utils/uncategorized.dart';
 import '../transactions/transactions_screens.dart' show EditTransactionScreen;
@@ -115,6 +116,14 @@ class _ReportsScreenState extends State<ReportsScreen> with PeriodPage {
 
   void _setFilter(TransactionFilter filter) => setState(() => _filter = filter);
 
+  /// Whether income is left out of this report.
+  bool get _spentOnly => countsSpendingOnly(period, _filter);
+
+  /// Someone who filters down to income still gets to see it.
+  bool _showsIncome(List<Transaction> shown) =>
+      !_spentOnly ||
+      _filter.isActive && shown.every((t) => t.type != 'expense');
+
   bool _isShown(Transaction t) => period.contains(t.date) && _filter.matches(t);
 
   @override
@@ -133,7 +142,11 @@ class _ReportsScreenState extends State<ReportsScreen> with PeriodPage {
             onChanged: _setFilter,
           ),
         ),
-        ActiveFilterChips(filter: _filter, onChanged: _setFilter),
+        ActiveFilterChips(
+          currency: widget.currency,
+          filter: _filter,
+          onChanged: _setFilter,
+        ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
           child: SizedBox(
@@ -209,7 +222,7 @@ class _ReportsScreenState extends State<ReportsScreen> with PeriodPage {
           const SizedBox(height: 20),
         ],
 
-        if (sortedInc.isNotEmpty) ...[
+        if (sortedInc.isNotEmpty && _showsIncome(periodTrans)) ...[
           ListTitle(
             'Income sources',
             amount: formatMoney(income, widget.currency, decimals: 0),
@@ -297,6 +310,7 @@ class _ReportsScreenState extends State<ReportsScreen> with PeriodPage {
 
   /// Income and expense for each day, week or month inside the period.
   List<Widget> _buildTrend(List<Transaction> periodTrans) {
+    final showIncome = _showsIncome(periodTrans);
     final slices = [
       for (final s in period.slices)
         _SliceData(s, periodTrans.where((t) => s.contains(t.date)).toList()),
@@ -344,7 +358,7 @@ class _ReportsScreenState extends State<ReportsScreen> with PeriodPage {
               SizedBox(
                 height: 200,
                 child: _trendChartType == 'bar'
-                    ? _buildBarChart(slices)
+                    ? _buildBarChart(slices, showIncome: showIncome)
                     : LineChart(
                         LineChartData(
                           gridData: FlGridData(
@@ -389,7 +403,7 @@ class _ReportsScreenState extends State<ReportsScreen> with PeriodPage {
                           ),
                           borderData: FlBorderData(show: false),
                           lineBarsData: [
-                            _lineBar(slices, isIncome: true),
+                            if (showIncome) _lineBar(slices, isIncome: true),
                             _lineBar(slices, isIncome: false),
                           ],
                         ),
@@ -400,7 +414,7 @@ class _ReportsScreenState extends State<ReportsScreen> with PeriodPage {
                 child: Wrap(
                   spacing: 24,
                   children: [
-                    _legend(const Color(0xFF16A34A), 'Income'),
+                    if (showIncome) _legend(const Color(0xFF16A34A), 'Income'),
                     _legend(const Color(0xFFE11D48), 'Expense'),
                   ],
                 ),
@@ -429,6 +443,7 @@ class _ReportsScreenState extends State<ReportsScreen> with PeriodPage {
                 if (d.list.isNotEmpty)
                   _SliceTile(
                     data: d,
+                    showIncome: showIncome,
                     currency: widget.currency,
                     onTap: () => _showSliceSheet(context, d),
                   ),
@@ -488,7 +503,7 @@ class _ReportsScreenState extends State<ReportsScreen> with PeriodPage {
 
   // ── Bar chart (income next to expense) ────────────────────────────────────────
 
-  Widget _buildBarChart(List<_SliceData> slices) {
+  Widget _buildBarChart(List<_SliceData> slices, {required bool showIncome}) {
     return BarChart(
       BarChartData(
         barTouchData: BarTouchData(
@@ -496,7 +511,7 @@ class _ReportsScreenState extends State<ReportsScreen> with PeriodPage {
             getTooltipColor: (_) => Colors.blueGrey.shade800,
             getTooltipItem: (group, groupIndex, rod, rodIndex) {
               return BarTooltipItem(
-                '${rodIndex == 0 ? 'Income' : 'Expense'}\n'
+                '${showIncome && rodIndex == 0 ? 'Income' : 'Expense'}\n'
                 '${formatMoney(rod.toY, widget.currency, decimals: 0)}',
                 const TextStyle(
                   color: Colors.white,
@@ -558,18 +573,19 @@ class _ReportsScreenState extends State<ReportsScreen> with PeriodPage {
           return BarChartGroupData(
             x: i,
             barRods: [
-              BarChartRodData(
-                toY: data.income,
-                color: const Color(0xFF16A34A),
-                width: 8,
-                borderRadius: const BorderRadius.vertical(
-                  top: Radius.circular(3),
+              if (showIncome)
+                BarChartRodData(
+                  toY: data.income,
+                  color: const Color(0xFF16A34A),
+                  width: 8,
+                  borderRadius: const BorderRadius.vertical(
+                    top: Radius.circular(3),
+                  ),
                 ),
-              ),
               BarChartRodData(
                 toY: data.expense,
                 color: const Color(0xFFE11D48),
-                width: 8,
+                width: showIncome ? 8 : 14,
                 borderRadius: const BorderRadius.vertical(
                   top: Radius.circular(3),
                 ),
@@ -777,7 +793,7 @@ class _ReportsScreenState extends State<ReportsScreen> with PeriodPage {
           for (final e in spent) card(e),
           const SizedBox(height: 10),
         ],
-        if (earned.isNotEmpty) ...[
+        if (earned.isNotEmpty && _showsIncome(periodTrans)) ...[
           ListTitle(
             'Income by $subject',
             amount: formatMoney(totalIncome, widget.currency, decimals: 0),
@@ -801,8 +817,8 @@ class _ReportsScreenState extends State<ReportsScreen> with PeriodPage {
 
   /// The total of what is shown, on both tabs.
   Widget _buildSummary(List<Transaction> shown) => _SummaryCard(
-    income: _sum(shown.where((t) => t.type == 'income').toList()),
-    expense: _sum(shown.where((t) => t.type == 'expense').toList()),
+    total: spentTotal(shown, filtered: _filter.isActive),
+    income: _spentOnly ? null : totalOf(shown, 'income'),
     count: shown.length,
     currency: widget.currency,
   );
@@ -1086,29 +1102,22 @@ class _ReportsScreenState extends State<ReportsScreen> with PeriodPage {
                   padding: const EdgeInsets.symmetric(horizontal: 20),
                   child: Row(
                     children: [
-                      Expanded(
-                        child: _statChip(
-                          'Income',
-                          income,
-                          const Color(0xFF16A34A),
-                          widget.currency,
+                      if (_showsIncome(sorted)) ...[
+                        Expanded(
+                          child: _statChip(
+                            'Income',
+                            income,
+                            const Color(0xFF16A34A),
+                            widget.currency,
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 8),
+                        const SizedBox(width: 8),
+                      ],
                       Expanded(
                         child: _statChip(
                           'Expense',
                           expense,
                           const Color(0xFFE11D48),
-                          widget.currency,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: _statChip(
-                          'Net',
-                          income - expense,
-                          const Color(0xFF3B82F6),
                           widget.currency,
                         ),
                       ),
@@ -1285,38 +1294,40 @@ class _CatReportEntry {
 
 // ── Summary card ──────────────────────────────────────────────────────────────
 
+/// What was spent. Not a balance: that is what is in an account.
 class _SummaryCard extends StatelessWidget {
-  final double income;
-  final double expense;
+  /// The main number and its name.
+  final (String, double) total;
+
+  /// Null leaves it out.
+  final double? income;
   final int count;
   final String currency;
 
   const _SummaryCard({
+    required this.total,
     required this.income,
-    required this.expense,
     required this.count,
     required this.currency,
   });
 
   @override
   Widget build(BuildContext context) {
+    final (label, amount) = total;
+    final came = label == 'Spent' ? income ?? 0 : 0.0;
     // Of what came in; more can go out than that.
-    final spent = income > 0 ? expense / income : 0.0;
+    final spent = came > 0 ? amount / came : 0.0;
     return GlassCard(
-      label: 'Balance',
+      label: label,
       count: '$count transaction${count == 1 ? '' : 's'}',
-      amount: formatMoney(income - expense, currency),
+      amount: formatMoney(amount, currency),
       stats: [
-        (
-          'Income',
-          formatMoney(income, currency, decimals: 0),
-          AppColors.incomeDark,
-        ),
-        (
-          'Expense',
-          formatMoney(expense, currency, decimals: 0),
-          AppColors.expenseDark,
-        ),
+        if (came > 0)
+          (
+            'Income',
+            formatMoney(came, currency, decimals: 0),
+            AppColors.incomeDark,
+          ),
       ],
       parts: [
         if (spent > 0 && spent <= 1) ...[
@@ -1518,11 +1529,13 @@ class _CategoryCard extends StatelessWidget {
 
 class _SliceTile extends StatelessWidget {
   final _SliceData data;
+  final bool showIncome;
   final String currency;
   final VoidCallback onTap;
 
   const _SliceTile({
     required this.data,
+    required this.showIncome,
     required this.currency,
     required this.onTap,
   });
@@ -1531,21 +1544,14 @@ class _SliceTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final _SliceData(:income, :expense) = data;
     final count = data.list.length;
-    final net = income - expense;
     String money(double v) => formatMoney(v, currency, decimals: 0);
     return SoftRow(
       title: data.slice.fullLabel,
       caption: [
         '$count transaction${count == 1 ? '' : 's'}',
-        if (income > 0) 'in ${money(income)}',
-        if (expense > 0) 'out ${money(expense)}',
+        if (showIncome && income > 0) 'income ${money(income)}',
       ].join(' · '),
-      amount: AmountAndNote(
-        '${net >= 0 ? '+' : ''}${money(net)}',
-        amountColor: net >= 0
-            ? AppColors.income(context)
-            : AppColors.expense(context),
-      ),
+      amount: AmountAndNote(money(expense)),
       onTap: onTap,
     );
   }

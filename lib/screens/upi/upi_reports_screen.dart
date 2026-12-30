@@ -15,8 +15,14 @@ import '../../utils/period.dart';
 import '../../utils/transaction_filter.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/money_format.dart';
+import '../../utils/recently_deleted.dart';
+import '../../utils/spending.dart';
+import '../transactions/transaction_days.dart';
+import '../transactions/transaction_details.dart';
 import '../transactions/transaction_group_screen.dart';
 
+/// What was paid with each UPI app, and the transactions themselves. A UPI app
+/// has no balance or income of its own: those are its bank account's.
 class UpiReportsScreen extends StatefulWidget {
   final List<Transaction> transactions;
   final String currency;
@@ -45,7 +51,11 @@ class UpiReportsScreen extends StatefulWidget {
   State<UpiReportsScreen> createState() => _UpiReportsScreenState();
 }
 
-class _UpiReportsScreenState extends State<UpiReportsScreen> with PeriodPage {
+class _UpiReportsScreenState extends State<UpiReportsScreen>
+    with PeriodPage, ReloadsRestored {
+  @override
+  void reloadRestored() => _loadTransactions();
+
   @override
   PeriodArea get periodArea => PeriodArea.dashboard;
 
@@ -55,6 +65,7 @@ class _UpiReportsScreenState extends State<UpiReportsScreen> with PeriodPage {
   late List<Transaction> _transactions = widget.transactions;
   late List<Category> _categories = widget.categories;
   List<Account> _accounts = [];
+  List<CreditCard> _cards = [];
   late List<PaymentMethod> _paymentMethods = widget.paymentMethods;
   StreamSubscription<List<PaymentMethod>>? _paymentMethodsSubscription;
 
@@ -82,10 +93,11 @@ class _UpiReportsScreenState extends State<UpiReportsScreen> with PeriodPage {
   }
 
   Future<void> _loadData() async {
-    final (methods, categories, accounts) = await (
+    final (methods, categories, accounts, cards) = await (
       DataManager.getPaymentMethods(),
       DataManager.getCategories(),
       DataManager.getAccounts(),
+      DataManager.getCreditCards(),
     ).wait;
     if (!mounted) return;
     setState(() {
@@ -93,6 +105,7 @@ class _UpiReportsScreenState extends State<UpiReportsScreen> with PeriodPage {
       if (methods.isNotEmpty) _paymentMethods = methods;
       if (categories.isNotEmpty) _categories = categories;
       if (accounts.isNotEmpty) _accounts = accounts;
+      if (cards.isNotEmpty) _cards = cards;
     });
   }
 
@@ -116,10 +129,15 @@ class _UpiReportsScreenState extends State<UpiReportsScreen> with PeriodPage {
           currency: widget.currency,
           icon: Icons.qr_code,
           brand: brand,
+          spentOnly: true,
           onChanged: widget.onChanged,
         ),
       ),
     );
+    await _loadTransactions();
+  }
+
+  Future<void> _loadTransactions() async {
     final latest = await DataManager.getTransactions();
     // Firestore reads come back empty when they fail; keep what was shown.
     if (!mounted || (latest.isEmpty && _transactions.length > 1)) return;
@@ -141,49 +159,20 @@ class _UpiReportsScreenState extends State<UpiReportsScreen> with PeriodPage {
         )
         .toList();
 
-    final monthTransAll = unfiltered.where(_filter.matches).toList();
-
-    final paymentMethodData = <String, Map<String, dynamic>>{};
-    for (var method in upiPaymentMethods) {
-      final methodTrans = monthTransAll
-          .where((t) => t.paymentMethodId == method.id)
-          .toList();
-      if (methodTrans.isNotEmpty) {
-        final income = methodTrans
-            .where((t) => t.type == 'income')
-            .fold(0.0, (s, t) => s + t.amount);
-        final expense = methodTrans
-            .where((t) => t.type == 'expense')
-            .fold(0.0, (s, t) => s + t.amount);
-        paymentMethodData[method.id] = {
-          'name': method.name,
-          'brand': Brands.ofMethod(method, accounts: _accounts),
-          'upiId': method.upiId,
-          'income': income,
-          'expense': expense,
-          'count': methodTrans.length,
-          'net': income - expense,
-        };
-      }
-    }
-
-    final totalIncome = paymentMethodData.values.fold(
-      0.0,
-      (s, e) => s + (e['income'] as double),
-    );
-    final totalExpense = paymentMethodData.values.fold(
-      0.0,
-      (s, e) => s + (e['expense'] as double),
-    );
-    final totalCount = paymentMethodData.values.fold(
-      0,
-      (s, e) => s + (e['count'] as int),
-    );
-
-    final methodIds = {for (final m in upiPaymentMethods) m.id};
-    void openAll(String title, String type) => _open(
-      title,
-      (t) => t.type == type && methodIds.contains(t.paymentMethodId),
+    final shown = unfiltered.where(_filter.matches).toList();
+    final byApp = [
+      for (final m in upiPaymentMethods)
+        if (shown.where((t) => t.paymentMethodId == m.id).toList() case final of
+            when of.isNotEmpty)
+          (method: m, transactions: of, paid: totalOf(of, 'expense')),
+    ]..sort((a, b) => b.paid.compareTo(a.paid));
+    final (totalLabel, total) = spentTotal(shown, filtered: _filter.isActive);
+    final days = transactionsByDay(shown);
+    final sources = MoneySources(
+      accounts: _accounts,
+      cards: _cards,
+      loans: const [],
+      methods: _paymentMethods,
     );
 
     return Scaffold(
@@ -207,13 +196,14 @@ class _UpiReportsScreenState extends State<UpiReportsScreen> with PeriodPage {
             ),
           ),
           ActiveFilterChips(
+            currency: widget.currency,
             filter: _filter,
             onChanged: (f) => setState(() => _filter = f),
           ),
           Expanded(
             child: CustomScrollView(
               slivers: [
-                if (paymentMethodData.isEmpty) ...[
+                if (byApp.isEmpty) ...[
                   SliverFillRemaining(
                     child: Center(
                       child: EmptyState(
@@ -226,58 +216,58 @@ class _UpiReportsScreenState extends State<UpiReportsScreen> with PeriodPage {
                   ),
                 ] else ...[
                   SliverPadding(
-                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
                     sliver: SliverList.list(
                       children: [
                         GlassCard(
-                          label: 'UPI summary',
+                          label: totalLabel == 'Spent'
+                              ? 'Paid by UPI'
+                              : totalLabel,
                           count:
-                              '$totalCount txn${totalCount == 1 ? '' : 's'} · '
-                              '${paymentMethodData.length} app${paymentMethodData.length == 1 ? '' : 's'}',
-                          amount: formatMoney(
-                            totalIncome - totalExpense,
-                            widget.currency,
-                          ),
-                          stats: [
-                            (
-                              'Income',
-                              formatMoney(
-                                totalIncome,
-                                widget.currency,
-                                decimals: 0,
-                              ),
-                              AppColors.incomeDark,
-                            ),
-                            (
-                              'Expense',
-                              formatMoney(
-                                totalExpense,
-                                widget.currency,
-                                decimals: 0,
-                              ),
-                              AppColors.expenseDark,
-                            ),
-                          ],
-                          onStat: (i) => i == 0
-                              ? openAll('UPI Income', 'income')
-                              : openAll('UPI Expense', 'expense'),
+                              '${shown.length} txn${shown.length == 1 ? '' : 's'} · '
+                              '${byApp.length} app${byApp.length == 1 ? '' : 's'}',
+                          amount: formatMoney(total, widget.currency),
                         ),
                         const SizedBox(height: 20),
                         const ListTitle('By app'),
                         SoftPanel(
                           child: Column(
                             children: [
-                              for (final MapEntry(key: id, value: data)
-                                  in paymentMethodData.entries.toList()..sort(
-                                    (a, b) => _moved(
-                                      b.value,
-                                    ).compareTo(_moved(a.value)),
-                                  ))
-                                _appRow(id, data, totalExpense),
+                              for (final app in byApp)
+                                _appRow(
+                                  app.method,
+                                  app.transactions,
+                                  app.paid,
+                                  totalOf(shown, 'expense'),
+                                ),
                             ],
                           ),
                         ),
+                        const SizedBox(height: 20),
+                        const ListTitle('Transactions'),
                       ],
+                    ),
+                  ),
+                  SliverPadding(
+                    padding: EdgeInsets.fromLTRB(
+                      16,
+                      0,
+                      16,
+                      16 + MediaQuery.paddingOf(context).bottom,
+                    ),
+                    sliver: SliverList.builder(
+                      itemCount: days.length,
+                      itemBuilder: (_, i) => TransactionDay(
+                        transactions: days[i],
+                        categories: _categories,
+                        sources: sources,
+                        currency: widget.currency,
+                        spentOnly: true,
+                        onChanged: () {
+                          widget.onChanged?.call();
+                          _loadTransactions();
+                        },
+                      ),
                     ),
                   ),
                 ],
@@ -289,17 +279,18 @@ class _UpiReportsScreenState extends State<UpiReportsScreen> with PeriodPage {
     );
   }
 
-  /// What went out and came in, for the biggest app first.
-  static double _moved(Map<String, dynamic> data) =>
-      (data['expense'] as double) + (data['income'] as double);
-
-  Widget _appRow(String id, Map<String, dynamic> data, double totalExpense) {
-    final name = data['name'] as String, brand = data['brand'] as String?;
-    final income = data['income'] as double;
-    final expense = data['expense'] as double;
-    final count = data['count'] as int;
-    String money(double v) => formatMoney(v, widget.currency, decimals: 0);
-    final upiId = data['upiId'] as String? ?? '';
+  Widget _appRow(
+    PaymentMethod app,
+    List<Transaction> of,
+    double paid,
+    double total,
+  ) {
+    final brand = Brands.ofMethod(app, accounts: _accounts);
+    final upiId = app.upiId ?? '';
+    // Each app pays from an account, which has the balance.
+    final account = _accounts
+        .where((a) => a.id == app.linkedAccountId)
+        .firstOrNull;
     return SoftRow(
       logo: BrandLogo(
         brand,
@@ -307,21 +298,20 @@ class _UpiReportsScreenState extends State<UpiReportsScreen> with PeriodPage {
         color: const Color(0xFF4CAF50),
         size: 42,
       ),
-      title: name,
+      title: app.name,
       caption: [
-        if (upiId.isNotEmpty) upiId,
-        '$count txn${count == 1 ? '' : 's'}',
-        if (income > 0) ...['in ${money(income)}', 'out ${money(expense)}'],
+        if (account != null) account.name else if (upiId.isNotEmpty) upiId,
+        paymentsIn(of),
       ].join(' · '),
-      progress: totalExpense > 0 ? expense / totalExpense : null,
+      progress: total > 0 ? paid / total : null,
       amount: AmountAndNote(
-        money(data['net'] as double),
-        amountColor: income > expense ? AppColors.income(context) : null,
-        note: totalExpense > 0 && expense > 0
-            ? '${percent(expense / totalExpense)} of spending'
+        formatMoney(paid, widget.currency, decimals: 0),
+        note: total > 0 && paid > 0
+            ? '${percent(paid / total)} of spending'
             : null,
       ),
-      onTap: () => _open(name, (t) => t.paymentMethodId == id, brand: brand),
+      onTap: () =>
+          _open(app.name, (t) => t.paymentMethodId == app.id, brand: brand),
     );
   }
 }

@@ -7,6 +7,7 @@ import '../../utils/money_format.dart';
 import '../../widgets/brand_logo.dart';
 import '../../widgets/details_sheet.dart';
 import '../../widgets/soft_panel.dart';
+import '../transactions/statement_screen.dart';
 import 'cards_screens.dart';
 
 /// Green while there is plenty of credit left, red when it is nearly used up.
@@ -96,7 +97,7 @@ class CreditCardRow extends StatelessWidget {
   }
 }
 
-enum _CardAction { edit, copy }
+enum _CardAction { transactions, edit, copy }
 
 /// Shows everything known about [card], and opens it to edit or copy when
 /// asked. Returns whether it may have changed.
@@ -140,6 +141,12 @@ Future<bool> openCreditCard(
     ],
     actions: const [
       (
+        value: _CardAction.transactions,
+        label: 'Transactions',
+        icon: Icons.receipt_long_outlined,
+        danger: false,
+      ),
+      (
         value: _CardAction.edit,
         label: 'Edit',
         icon: Icons.edit_outlined,
@@ -152,7 +159,9 @@ Future<bool> openCreditCard(
   await Navigator.push<Object?>(
     context,
     MaterialPageRoute<Object?>(
-      builder: (_) => action == _CardAction.edit
+      builder: (_) => action == _CardAction.transactions
+          ? StatementScreen(accountId: 'card_${card.id}', currency: currency)
+          : action == _CardAction.edit
           ? EditCreditCardScreen(card: card, currency: currency)
           : AddCreditCardScreen(currency: currency, copyFrom: card),
     ),

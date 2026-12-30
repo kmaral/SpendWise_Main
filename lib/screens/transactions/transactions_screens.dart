@@ -7,8 +7,12 @@ import '../../models/models.dart';
 import '../../services/transaction_balance_service.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/copy_item.dart';
+import '../../utils/spending.dart';
 import '../../utils/transaction_filter.dart';
+import '../../data/ready_categories.dart';
 import '../../utils/uncategorized.dart';
+import '../categories/category_sheet.dart';
+import '../../utils/recently_deleted.dart';
 import '../../utils/online_orders.dart';
 import '../../widgets/app_logo.dart';
 import '../../widgets/brand_logo.dart';
@@ -27,7 +31,10 @@ import '../../widgets/empty_state.dart';
 import '../../widgets/glass_card.dart';
 import '../../widgets/soft_panel.dart';
 import '../../utils/money_format.dart';
+import '../../utils/repeats.dart';
 import '../../utils/save_once.dart';
+import 'repeating_screen.dart';
+import 'transaction_days.dart';
 import 'transaction_details.dart';
 
 class TransactionsListScreen extends StatefulWidget {
@@ -149,21 +156,13 @@ class _TransactionsListScreenState extends State<TransactionsListScreen>
         .where((t) => period.contains(t.date))
         .toList();
     final filtered = monthTransactions.where(_filter.matches).toList();
-
-    // Sort by date+time (newest first); fall back to createdAt for ties
-    // (e.g. older records saved at midnight with no time component).
-    filtered.sort((a, b) {
-      final byDate = b.date.compareTo(a.date);
-      if (byDate != 0) return byDate;
-      return b.createdAt.compareTo(a.createdAt);
-    });
-    final days = <List<Transaction>>[];
-    for (final t in filtered) {
-      if (days.isEmpty || !DateUtils.isSameDay(days.last.first.date, t.date)) {
-        days.add([]);
-      }
-      days.last.add(t);
-    }
+    final days = transactionsByDay(filtered);
+    final sources = MoneySources(
+      accounts: _accounts,
+      cards: _creditCards,
+      loans: _loans,
+      methods: _paymentMethods,
+    );
 
     return Column(
       children: [
@@ -178,6 +177,7 @@ class _TransactionsListScreenState extends State<TransactionsListScreen>
           ),
         ),
         ActiveFilterChips(
+          currency: widget.currency,
           filter: _filter,
           onChanged: (f) => setState(() => _filter = f),
         ),
@@ -190,7 +190,14 @@ class _TransactionsListScreenState extends State<TransactionsListScreen>
                 ? _summary(filtered)
                 : days.isEmpty
                 ? _empty()
-                : _day(days[i - 1]),
+                : TransactionDay(
+                    transactions: days[i - 1],
+                    categories: widget.categories,
+                    sources: sources,
+                    currency: widget.currency,
+                    spentOnly: countsSpendingOnly(period, _filter),
+                    onChanged: widget.onChanged,
+                  ),
           ),
         ),
       ],
@@ -214,11 +221,12 @@ class _TransactionsListScreenState extends State<TransactionsListScreen>
           ),
   );
 
-  static double _sum(Iterable<Transaction> list, String type) =>
-      list.where((t) => t.type == type).fold(0, (sum, t) => sum + t.amount);
-
   Widget _summary(List<Transaction> shown) {
-    final income = _sum(shown, 'income'), expense = _sum(shown, 'expense');
+    final spent = countsSpendingOnly(period, _filter)
+        ? spentTotal(shown, filtered: _filter.isActive)
+        : null;
+    final income = totalOf(shown, 'income');
+    final expense = totalOf(shown, 'expense');
     return Column(
       children: [
         NeedsCategoryBanner(
@@ -227,98 +235,32 @@ class _TransactionsListScreenState extends State<TransactionsListScreen>
           margin: const EdgeInsets.only(bottom: 12),
           onDone: widget.onChanged,
         ),
+        RepeatsBanner(
+          currency: widget.currency,
+          margin: const EdgeInsets.only(bottom: 12),
+        ),
         GlassCard(
-          label: 'Balance',
+          label: spent?.$1 ?? 'Balance',
           count: '${shown.length} transaction${shown.length == 1 ? '' : 's'}',
-          amount: formatMoney(income - expense, widget.currency),
+          amount: formatMoney(spent?.$2 ?? income - expense, widget.currency),
           stats: [
-            (
-              'Income',
-              formatMoney(income, widget.currency),
-              AppColors.incomeDark,
-            ),
-            (
-              'Expense',
-              formatMoney(expense, widget.currency),
-              AppColors.expenseDark,
-            ),
+            if (spent == null) ...[
+              (
+                'Income',
+                formatMoney(income, widget.currency),
+                AppColors.incomeDark,
+              ),
+              (
+                'Expense',
+                formatMoney(expense, widget.currency),
+                AppColors.expenseDark,
+              ),
+            ],
           ],
         ),
         const SizedBox(height: 18),
       ],
     );
-  }
-
-  /// The transactions of one day, with what the day came to.
-  Widget _day(List<Transaction> list) {
-    final net = _sum(list, 'income') - _sum(list, 'expense');
-    final style = fadedText(
-      context,
-      size: 12.5,
-    ).copyWith(fontWeight: FontWeight.w700);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
-          child: Row(
-            children: [
-              Expanded(child: Text(_dayName(list.first.date), style: style)),
-              if (net != 0 && list.length > 1)
-                Text(
-                  formatMoney(net, widget.currency, decimals: 0),
-                  style: style,
-                ),
-            ],
-          ),
-        ),
-        SoftPanel(
-          margin: const EdgeInsets.only(bottom: 18),
-          child: Column(children: [for (final t in list) _row(t)]),
-        ),
-      ],
-    );
-  }
-
-  Widget _row(Transaction t) {
-    // A category can be deleted or renamed after it was used; show a neutral
-    // icon then, not another category's.
-    final category =
-        widget.categories.where((c) => c.name == t.category).firstOrNull ??
-        Category(id: '0', name: t.category, icon: 'Category', color: '#607D8B');
-    final sources = MoneySources(
-      accounts: _accounts,
-      cards: _creditCards,
-      loans: _loans,
-      methods: _paymentMethods,
-    );
-    return TransactionRow(
-      transaction: t,
-      category: category,
-      sources: sources,
-      currency: widget.currency,
-      onTap: () async {
-        final changed = await openTransaction(
-          context,
-          t,
-          category: category,
-          categories: widget.categories,
-          sources: sources,
-          currency: widget.currency,
-        );
-        if (changed) widget.onChanged();
-      },
-    );
-  }
-
-  static String _dayName(DateTime date) {
-    final today = DateUtils.dateOnly(DateTime.now());
-    final day = DateUtils.dateOnly(date);
-    return day == today
-        ? 'Today'
-        : day == DateTime(today.year, today.month, today.day - 1)
-        ? 'Yesterday'
-        : DateFormat('EEE, d MMM').format(date);
   }
 }
 
@@ -374,6 +316,12 @@ class AddTransactionScreen extends StatefulWidget {
   /// Fills the form in from this one, dated today.
   final Transaction? copyFrom;
 
+  /// Whether this sets up something that repeats, without adding it now.
+  final bool repeatOnly;
+
+  /// The repeating one to change.
+  final Repeat? repeat;
+
   const AddTransactionScreen({
     super.key,
     required this.categories,
@@ -381,6 +329,8 @@ class AddTransactionScreen extends StatefulWidget {
     this.initialTitle,
     this.categoryHint,
     this.copyFrom,
+    this.repeat,
+    this.repeatOnly = false,
   });
 
   @override
@@ -399,13 +349,21 @@ class _AddTransactionScreenState extends State<AddTransactionScreen>
   // Mutable copy of widget.categories so a category added inline (via the
   // "Add New Category" flow) shows up immediately without leaving this screen.
   late List<Category> _categories;
-  DateTime _date = DateTime.now();
+  late DateTime _date = widget.repeat?.next ?? DateTime.now();
+
+  /// What the form is filled in from.
+  late final Transaction? _from = widget.copyFrom ?? widget.repeat?.template;
+
+  /// Null for just this once.
+  late RepeatEvery? _every =
+      widget.repeat?.every ?? (widget.repeatOnly ? RepeatEvery.month : null);
+  late bool _repeatAuto = widget.repeat?.auto ?? true;
   List<Account> _accounts = [];
   String? _selectedAccountId;
   String? _toAccountId; // For transfers
 
   /// On top of the EMI, when this pays a loan.
-  late bool _extraPayment = widget.copyFrom?.extraPayment ?? false;
+  late bool _extraPayment = _from?.extraPayment ?? false;
   List<PaymentMethod> _paymentMethods = [];
   String? _selectedPaymentMethodId;
   List<CreditCard> _creditCards = [];
@@ -423,7 +381,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen>
     _updateCategoryForType();
     _titleCtrl.text = widget.initialTitle ?? '';
     if (widget.categoryHint case final hint?) _useCategoryLike(hint);
-    final from = widget.copyFrom;
+    final from = _from;
     if (from != null) {
       _type = from.type;
       _titleCtrl.text = from.description;
@@ -456,10 +414,8 @@ class _AddTransactionScreenState extends State<AddTransactionScreen>
         if (mounted) {
           setState(() {
             _accounts = accounts;
-            if (widget.copyFrom == null &&
-                _selectedAccountId == null &&
-                accounts.isNotEmpty) {
-              _selectedAccountId = accounts.first.id;
+            if (_from == null) {
+              _selectedAccountId ??= DataManager.usualAccount(accounts)?.id;
             }
           });
         }
@@ -472,7 +428,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen>
         if (mounted) {
           setState(() {
             _paymentMethods = methods;
-            if (widget.copyFrom == null &&
+            if (_from == null &&
                 _selectedPaymentMethodId == null &&
                 methods.isNotEmpty) {
               _selectedPaymentMethodId = methods.first.id;
@@ -511,9 +467,16 @@ class _AddTransactionScreenState extends State<AddTransactionScreen>
 
   void _useCategoryLike(String hint) {
     _category =
-        _getUniqueCategories(
-          _type,
-        ).where((c) => c.name.toLowerCase().contains(hint)).firstOrNull?.name ??
+        _getUniqueCategories(_type)
+            .where((c) {
+              final known = ReadyCategory.named(c.name)?.also ?? const [];
+              return [
+                c.name,
+                ...known,
+              ].any((n) => n.toLowerCase().contains(hint));
+            })
+            .firstOrNull
+            ?.name ??
         _category;
   }
 
@@ -559,28 +522,6 @@ class _AddTransactionScreenState extends State<AddTransactionScreen>
     return null;
   }
 
-  // Opens the quick-add dialog, persists the new category and makes it the
-  // primary one. Always triggers a rebuild so the
-  // primary-category dropdown (which only resyncs when its `initialValue`
-  // actually changes) reverts cleanly if the dialog was cancelled.
-  Future<void> _addCategoryInline() async {
-    final newCategory = await showQuickAddCategoryDialog(
-      context,
-      type: _type,
-      existingNames: _categories
-          .where((c) => c.isFor(_type))
-          .map((c) => c.name)
-          .toList(),
-    );
-    setState(() {
-      if (newCategory != null) {
-        _categories.add(newCategory);
-        _category = newCategory.name;
-        _pruneAdditionalCategories();
-      }
-    });
-  }
-
   /// The page this was opened from may have an older list.
   void _useCategories(List<Category> latest) {
     if (latest.isEmpty) return;
@@ -603,7 +544,7 @@ class _AddTransactionScreenState extends State<AddTransactionScreen>
         _paymentMethods = methods;
         _creditCards = cards;
         _loans = loans;
-        if (widget.copyFrom != null) {
+        if (_from != null) {
           // What it used may have been deleted, or be a closed loan.
           final usable = {
             for (final a in accounts) a.id,
@@ -618,12 +559,8 @@ class _AddTransactionScreenState extends State<AddTransactionScreen>
           }
           return;
         }
-        if (accounts.isNotEmpty) {
-          _selectedAccountId = accounts.first.id;
-        }
-        if (methods.isNotEmpty) {
-          _selectedPaymentMethodId = methods.first.id;
-        }
+        _selectedAccountId ??= DataManager.usualAccount(accounts)?.id;
+        _selectedPaymentMethodId ??= methods.firstOrNull?.id;
       });
     }
   }
@@ -651,7 +588,52 @@ class _AddTransactionScreenState extends State<AddTransactionScreen>
 
   Widget _buildDateTimeRow() => _DateTimePickerRow(
     date: _date,
+    label: !widget.repeatOnly
+        ? 'Date'
+        : widget.repeat == null
+        ? 'First time'
+        : 'Next time',
     onChanged: (d) => setState(() => _date = d),
+  );
+
+  Widget _buildRepeat() => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      DropdownButtonFormField<RepeatEvery?>(
+        initialValue: _every,
+        isExpanded: true,
+        decoration: const InputDecoration(
+          labelText: 'Repeat',
+          border: OutlineInputBorder(),
+          prefixIcon: Icon(Icons.event_repeat),
+        ),
+        items: [
+          if (!widget.repeatOnly)
+            const DropdownMenuItem(child: Text('Does not repeat')),
+          for (final e in RepeatEvery.values)
+            DropdownMenuItem(value: e, child: Text(e.label)),
+        ],
+        onChanged: (v) => setState(() => _every = v),
+      ),
+      if (_every != null) ...[
+        const SizedBox(height: 8),
+        SoftPanel(
+          margin: EdgeInsets.zero,
+          child: SwitchListTile(
+            value: _repeatAuto,
+            onChanged: (v) => setState(() => _repeatAuto = v),
+            title: const Text('Add by itself'),
+            subtitle: Text(
+              _repeatAuto
+                  ? 'Added when you open the app on or after the day. If the '
+                        "bank's SMS is there already, it isn't added twice."
+                  : 'Asks you on the Transactions page when it is due.',
+              style: fadedText(context),
+            ),
+          ),
+        ),
+      ],
+    ],
   );
 
   @override
@@ -659,7 +641,11 @@ class _AddTransactionScreenState extends State<AddTransactionScreen>
     return Scaffold(
       appBar: AppBar(
         title: LogoTitle(
-          widget.copyFrom == null ? 'Add Transaction' : 'Copy Transaction',
+          widget.repeatOnly
+              ? 'Repeating Transaction'
+              : widget.copyFrom == null
+              ? 'Add Transaction'
+              : 'Copy Transaction',
         ),
         elevation: 0,
         flexibleSpace: Container(
@@ -720,69 +706,21 @@ class _AddTransactionScreenState extends State<AddTransactionScreen>
             ),
             const SizedBox(height: 16),
             if (_type != 'transfer')
-              DropdownButtonFormField<String>(
-                initialValue: _categoryValueForType(_type),
-                isExpanded: true,
-                decoration: const InputDecoration(
-                  labelText: 'Category',
-                  border: OutlineInputBorder(),
-                ),
-                selectedItemBuilder: (context) => [
-                  ..._getUniqueCategories(
-                    _type,
-                  ).map((c) => Text(c.name, overflow: TextOverflow.ellipsis)),
-                  const Text('Add New Category'),
-                ],
-                items: [
-                  ..._getUniqueCategories(_type).map(
-                    (c) => DropdownMenuItem(
-                      value: c.name,
-                      child: Row(
-                        children: [
-                          CategoryLogo.small(c, size: 24),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              c.name,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  DropdownMenuItem(
-                    value: _kAddCategoryValue,
-                    child: Row(
-                      children: [
-                        Icon(
-                          Icons.add_circle_outline,
-                          size: 20,
-                          color: Theme.of(context).colorScheme.primary,
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          'Add New Category',
-                          style: TextStyle(
-                            color: Theme.of(context).colorScheme.primary,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-                onChanged: (v) async {
-                  if (v == _kAddCategoryValue) {
-                    await _addCategoryInline();
-                    return;
+              CategoryField(
+                type: _type,
+                categories: _categories,
+                value: _category == kUncategorized
+                    ? kUncategorized
+                    : _categoryValueForType(_type),
+                onChanged: (c) => setState(() {
+                  _categoryChosen = true;
+                  if (c.id.isNotEmpty &&
+                      !_categories.any((o) => o.id == c.id)) {
+                    _categories = [..._categories, c];
                   }
-                  setState(() {
-                    _categoryChosen = true;
-                    _category = v!;
-                    _pruneAdditionalCategories();
-                  });
-                },
+                  _category = c.name;
+                  _pruneAdditionalCategories();
+                }),
               ),
             if (_type != 'transfer') const SizedBox(height: 16),
             if (_type != 'transfer')
@@ -1033,6 +971,8 @@ class _AddTransactionScreenState extends State<AddTransactionScreen>
             if (_type != 'transfer') const SizedBox(height: 16),
             _buildDateTimeRow(),
             const SizedBox(height: 16),
+            _buildRepeat(),
+            const SizedBox(height: 16),
             TextFormField(
               controller: _notesCtrl,
               decoration: const InputDecoration(
@@ -1058,9 +998,12 @@ class _AddTransactionScreenState extends State<AddTransactionScreen>
                 ),
                 elevation: 0,
               ),
-              child: const Text(
-                'Add Transaction',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+              child: Text(
+                widget.repeatOnly ? 'Save' : 'Add Transaction',
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
             ),
           ),
@@ -1116,6 +1059,12 @@ class _AddTransactionScreenState extends State<AddTransactionScreen>
       extraPayment: _paidLoan != null && _extraPayment,
     );
 
+    if (widget.repeatOnly) {
+      await _saveRepeat(transaction);
+      if (mounted) Navigator.pop(context, true);
+      return;
+    }
+
     if (widget.copyFrom != null &&
         (await DataManager.getTransactions()).any(
           (t) => transactionKey(t) == transactionKey(transaction),
@@ -1133,8 +1082,27 @@ class _AddTransactionScreenState extends State<AddTransactionScreen>
     await DataManager.saveTransaction(transaction);
 
     await TransactionBalanceService.update(added: [transaction]);
+    if (_every != null) await _saveRepeat(transaction, done: 1);
 
     if (mounted) Navigator.pop(context, true);
+  }
+
+  /// [done] is 1 when [template] itself was added as the first.
+  Future<void> _saveRepeat(Transaction template, {int done = 0}) {
+    final old = widget.repeat;
+    // On the 31st stays on the 31st after a shorter month, unless moved.
+    final sameDays = old != null && old.every == _every && old.next == _date;
+    return Repeats.save(
+      Repeat(
+        id: old?.id ?? _id,
+        template: template,
+        every: _every!,
+        start: sameDays ? old.start : _date,
+        done: sameDays ? old.done : done,
+        auto: _repeatAuto,
+        paused: old?.paused ?? false,
+      ).fromToday(DateTime.now()),
+    );
   }
 }
 
@@ -1319,28 +1287,6 @@ class _EditTransactionScreenState extends State<EditTransactionScreen>
     return null;
   }
 
-  // Opens the quick-add dialog, persists the new category and makes it the
-  // primary one. Always triggers a rebuild so the
-  // primary-category dropdown (which only resyncs when its `initialValue`
-  // actually changes) reverts cleanly if the dialog was cancelled.
-  Future<void> _addCategoryInline() async {
-    final newCategory = await showQuickAddCategoryDialog(
-      context,
-      type: _type,
-      existingNames: _categories
-          .where((c) => c.isFor(_type))
-          .map((c) => c.name)
-          .toList(),
-    );
-    setState(() {
-      if (newCategory != null) {
-        _categories.add(newCategory);
-        _category = newCategory.name;
-        _pruneAdditionalCategories();
-      }
-    });
-  }
-
   /// The page this was opened from may have an older list.
   void _useCategories(List<Category> latest) {
     if (latest.isNotEmpty) _categories = latest;
@@ -1461,69 +1407,20 @@ class _EditTransactionScreenState extends State<EditTransactionScreen>
             ),
             const SizedBox(height: 16),
             if (_type != 'transfer')
-              DropdownButtonFormField<String>(
-                initialValue: _categoryValueForType(_type),
-                isExpanded: true,
-                decoration: const InputDecoration(
-                  labelText: 'Category',
-                  hintText: 'Choose a category',
-                  border: OutlineInputBorder(),
-                ),
-                selectedItemBuilder: (context) => [
-                  ..._getUniqueCategories(
-                    _type,
-                  ).map((c) => Text(c.name, overflow: TextOverflow.ellipsis)),
-                  const Text('Add New Category'),
-                ],
-                items: [
-                  ..._getUniqueCategories(_type).map(
-                    (c) => DropdownMenuItem(
-                      value: c.name,
-                      child: Row(
-                        children: [
-                          CategoryLogo.small(c, size: 24),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              c.name,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  DropdownMenuItem(
-                    value: _kAddCategoryValue,
-                    child: Row(
-                      children: [
-                        Icon(
-                          Icons.add_circle_outline,
-                          size: 20,
-                          color: Theme.of(context).colorScheme.primary,
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          'Add New Category',
-                          style: TextStyle(
-                            color: Theme.of(context).colorScheme.primary,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-                onChanged: (v) async {
-                  if (v == _kAddCategoryValue) {
-                    await _addCategoryInline();
-                    return;
+              CategoryField(
+                type: _type,
+                categories: _categories,
+                value: _category == kUncategorized
+                    ? kUncategorized
+                    : _categoryValueForType(_type),
+                onChanged: (c) => setState(() {
+                  if (c.id.isNotEmpty &&
+                      !_categories.any((o) => o.id == c.id)) {
+                    _categories = [..._categories, c];
                   }
-                  setState(() {
-                    _category = v!;
-                    _pruneAdditionalCategories();
-                  });
-                },
+                  _category = c.name;
+                  _pruneAdditionalCategories();
+                }),
               ),
             if (_type != 'transfer') const SizedBox(height: 16),
             if (_type != 'transfer')
@@ -1865,32 +1762,16 @@ class _EditTransactionScreenState extends State<EditTransactionScreen>
   }
 
   Future<void> _delete() async {
-    final confirm = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Delete Transaction'),
-        content: const Text('Are you sure?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(
-              'Delete',
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
-            ),
-          ),
-        ],
-      ),
+    final confirmed = await confirmDelete(
+      context,
+      kind: DeletedKind.transaction,
+      name: widget.transaction.title,
     );
-
-    if (confirm == true) {
-      await DataManager.deleteTransaction(widget.transaction.id);
-      await TransactionBalanceService.update(removed: [widget.transaction]);
-      if (mounted) Navigator.pop(context);
-    }
+    if (!confirmed) return;
+    final deleted = await RecentlyDeleted.transaction(widget.transaction);
+    if (!mounted) return;
+    showDeleted(context, [deleted]);
+    Navigator.pop(context);
   }
 }
 
@@ -1923,9 +1804,14 @@ class _LoanPaymentOption extends StatelessWidget {
 
 class _DateTimePickerRow extends StatelessWidget {
   final DateTime date;
+  final String label;
   final ValueChanged<DateTime> onChanged;
 
-  const _DateTimePickerRow({required this.date, required this.onChanged});
+  const _DateTimePickerRow({
+    required this.date,
+    required this.onChanged,
+    this.label = 'Date',
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -1936,7 +1822,7 @@ class _DateTimePickerRow extends StatelessWidget {
         Expanded(
           child: _PickerTile(
             icon: Icons.calendar_today,
-            label: 'Date',
+            label: label,
             value: DateFormat('dd MMM yyyy').format(date),
             color: cs.primary,
             onTap: () async {
@@ -2055,10 +1941,6 @@ class _PickerTile extends StatelessWidget {
   }
 }
 
-// Sentinel value for the "Add New Category" entry injected into the primary
-// Category dropdown. Never collides with a real category name.
-const _kAddCategoryValue = ' __add_category__';
-
 // ── Quick-add category dialog ────────────────────────────────────────────
 //
 // Lets the user create a new category without leaving the transaction form.
@@ -2066,11 +1948,11 @@ const _kAddCategoryValue = ' __add_category__';
 // fast "oh, I need a category for this" moment mid-entry.
 
 /// Firestore doesn't confirm a save while offline, so don't wait forever.
-Future<void> _saveNewCategory(Category category) =>
+Future<void> saveNewCategory(Category category) =>
     DataManager.addCategory(category).timeout(const Duration(seconds: 15));
 
 /// A dialog, because a snackbar would be hidden behind the open sheet.
-void _showSaveError(BuildContext context) => showDialog<void>(
+void showCategorySaveError(BuildContext context) => showDialog<void>(
   context: context,
   builder: (context) => AlertDialog(
     title: const Text("Couldn't create it"),
@@ -2122,7 +2004,7 @@ class _QuickAddCategoryDialogState extends State<_QuickAddCategoryDialog> {
 
   /// The logo chosen; null goes by the name.
   String? _logo;
-  Color _color = ColorChoice.colors.first;
+  Color _color = ColorChoice.colors[9];
   bool _saving = false;
 
   @override
@@ -2158,12 +2040,12 @@ class _QuickAddCategoryDialogState extends State<_QuickAddCategoryDialog> {
     );
 
     try {
-      await _saveNewCategory(category);
+      await saveNewCategory(category);
       if (mounted) Navigator.pop(context, category);
     } catch (_) {
       if (!mounted) return;
       setState(() => _saving = false);
-      _showSaveError(context);
+      showCategorySaveError(context);
     }
   }
 
@@ -2250,4 +2132,3 @@ class _QuickAddCategoryDialogState extends State<_QuickAddCategoryDialog> {
     );
   }
 }
-

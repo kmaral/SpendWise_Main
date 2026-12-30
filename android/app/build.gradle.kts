@@ -33,9 +33,14 @@ android {
 
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
+            // The key in ~/.android/debug.keystore, made on this computer. Android
+            // only lets an app be updated with the key it was installed with, so
+            // keep a copy: with another one it has to be uninstalled first, and
+            // what is only on the phone is lost.
             signingConfig = signingConfigs.getByName("debug")
+            // The notifications plugin finds its classes by name.
+            isMinifyEnabled = false
+            isShrinkResources = false
         }
     }
 }

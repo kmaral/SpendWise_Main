@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import '../data/data_manager.dart';
 import '../models/models.dart';
 
@@ -8,12 +10,37 @@ import '../models/models.dart';
 class TransactionBalanceService {
   TransactionBalanceService._();
 
+  /// The change under way, if any.
+  static Future<void>? _last;
+
   /// Undoes [removed] and applies [added], then saves only what changed.
   /// For an edit, pass the old version in [removed] and the new in [added].
+  ///
+  /// One at a time: two changes reading the same balance would lose one.
   static Future<void> update({
     List<Transaction> removed = const [],
     List<Transaction> added = const [],
+    Set<String> notOnLoan = const {},
   }) async {
+    final before = _last;
+    final done = Completer<void>();
+    final mine = _last = done.future;
+    try {
+      await before;
+      await _update(removed, added, notOnLoan);
+    } finally {
+      if (identical(_last, mine)) _last = null;
+      done.complete();
+    }
+  }
+
+  /// Those of [added] whose id is in [notOnLoan] don't count as paying their
+  /// loan.
+  static Future<void> _update(
+    List<Transaction> removed,
+    List<Transaction> added,
+    Set<String> notOnLoan,
+  ) async {
     final (accounts, cards, loans) = await (
       DataManager.getAccounts(),
       DataManager.getCreditCards(),
@@ -31,7 +58,8 @@ class TransactionBalanceService {
       touched.addAll(_apply(t, accounts, cards, loans, undo: true));
     }
     for (final t in added) {
-      final skipLoan = uncounted.contains((t.id, t.paidLoanId));
+      final skipLoan =
+          notOnLoan.contains(t.id) || uncounted.contains((t.id, t.paidLoanId));
       touched.addAll(_apply(t, accounts, cards, loans, skipLoan: skipLoan));
     }
 

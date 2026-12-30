@@ -135,14 +135,21 @@ class _AppLockScreenState extends State<AppLockScreen>
     });
 
     try {
-      final availableBiometrics = await _localAuth.getAvailableBiometrics();
-      final canUseBiometrics =
-          await _localAuth.canCheckBiometrics && availableBiometrics.isNotEmpty;
+      // Without a PIN of the app's own, the phone's screen lock is the way in
+      // when a fingerprint doesn't work.
+      final hasPin = _authType == SecurityAuthType.both;
+      final available = hasPin
+          ? await _localAuth.canCheckBiometrics &&
+                (await _localAuth.getAvailableBiometrics()).isNotEmpty
+          : await _localAuth.isDeviceSupported();
 
-      if (!canUseBiometrics) {
+      if (!available) {
         if (mounted) {
           setState(() {
-            _message = 'Biometric authentication is unavailable.';
+            _message = hasPin
+                ? 'Biometric authentication is unavailable.'
+                : "Set a screen lock in your phone's settings, then try "
+                      'again.';
             _showPin = _authType == SecurityAuthType.both;
           });
         }
@@ -151,8 +158,8 @@ class _AppLockScreenState extends State<AppLockScreen>
 
       final authenticated = await _localAuth.authenticate(
         localizedReason: 'Authenticate to open SpendWise',
-        options: const AuthenticationOptions(
-          biometricOnly: true,
+        options: AuthenticationOptions(
+          biometricOnly: hasPin,
           stickyAuth: true,
         ),
       );
@@ -194,7 +201,10 @@ class _AppLockScreenState extends State<AppLockScreen>
       case 'locked_out':
       case 'PermanentlyLockedOut':
       case 'permanently_locked_out':
-        return 'Biometric authentication is locked. Use your PIN.';
+        return _authType == SecurityAuthType.both
+            ? 'Biometric authentication is locked. Use your PIN.'
+            : "Too many tries. Unlock the phone with its own PIN or pattern, "
+                  'then try again.';
       case 'PasscodeNotSet':
       case 'passcode_not_set':
         return 'Set a device screen lock before using biometrics.';

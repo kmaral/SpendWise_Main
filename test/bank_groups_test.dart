@@ -216,7 +216,7 @@ void main() {
     await tap(tester, find.text('GPay'));
     await change(tester, '900');
     // The report counts the new amount: 900 + 100 and 100.
-    expect(find.text('-₹1,100.00'), findsOneWidget);
+    expect(find.text('₹1,100.00'), findsOneWidget);
     expect(changed, 1);
   });
 

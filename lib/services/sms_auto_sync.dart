@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:isolate';
 import 'dart:ui';
 
-import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart' show DateUtils, TimeOfDay;
 import 'package:flutter/widgets.dart';
@@ -11,11 +10,13 @@ import 'package:workmanager/workmanager.dart';
 
 import '../data/data_manager.dart';
 import '../firebase_options.dart';
+import '../utils/budget.dart';
 import 'auth_service.dart';
-import 'firebase_service.dart';
+import 'budget_warnings.dart';
 import 'group_service.dart';
 import 'message_import_service.dart';
 import 'notification_service.dart';
+import 'reminders.dart';
 import 'sms_reader_service.dart';
 
 class SmsSyncState {
@@ -254,7 +255,9 @@ class SmsAutoSync {
           now.difference(running).abs() < const Duration(minutes: 5)) {
         return null;
       }
-      if (!await _isAllowed(prefs) || !await _canSave()) return null;
+      if (!await _isAllowed(prefs) || !await DataManager.canTrustReads()) {
+        return null;
+      }
 
       await prefs.setInt(_runningKey, now.millisecondsSinceEpoch);
       locked = prefs;
@@ -274,15 +277,6 @@ class SmsAutoSync {
     }
     // In the background nobody is signed in yet, so it can't be checked.
     return prefs.getString('currentGroupId') == null;
-  }
-
-  /// Firestore reads come back empty when they fail, which would look as if
-  /// nothing had been imported before.
-  static Future<bool> _canSave() async {
-    if (!DataManager.usesFirebase) return true;
-    final network = await Connectivity().checkConnectivity();
-    if (network.every((n) => n == ConnectivityResult.none)) return false;
-    return FirebaseService.isReachable();
   }
 
   static Future<SmsSyncResult?> _sync(
@@ -320,7 +314,7 @@ class SmsAutoSync {
     for (final c in found) {
       final ask =
           c.possibleDuplicate ||
-          c.message.looksLikeCardPayment ||
+          (c.isTransfer ? !c.sure : c.message.looksLikeCardPayment) ||
           sure.any((s) => maySame(s, c));
       (ask ? unsure : sure).add(c);
     }
@@ -379,7 +373,25 @@ class SmsAutoSync {
     if (opened == null && !result.isEmpty) {
       await NotificationService.initialize();
       await NotificationService.showSmsSynced(result.text);
+      if (result.added > 0) await _afterAdding();
     }
+  }
+
+  /// What the open app does when transactions change.
+  static Future<void> _afterAdding() async {
+    final prefs = await SharedPreferences.getInstance();
+    final currency = prefs.getString('currency') ?? '₹';
+    await BudgetPlans.load();
+    final (categories, transactions, loans, cards) = await (
+      DataManager.getCategories(),
+      DataManager.getTransactions(),
+      DataManager.getLoans(),
+      DataManager.getCreditCards(),
+    ).wait;
+    await BudgetWarnings.check(categories, transactions, currency: currency);
+    // An empty answer may be a failed one; the reminders planned are better.
+    if (loans.isEmpty && cards.isEmpty) return;
+    await refreshReminders(loans: loans, cards: cards, currency: currency);
   }
 }
 

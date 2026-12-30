@@ -8,6 +8,7 @@ import '../screens/splash_screen.dart';
 import '../theme/app_customization.dart';
 import '../utils/budget.dart';
 import '../utils/online_orders.dart';
+import '../utils/repeats.dart';
 import '../theme/app_theme.dart';
 
 class SpendWiseApp extends StatefulWidget {
@@ -70,6 +71,7 @@ class _SpendWiseAppState extends State<SpendWiseApp>
       AppCustomization.load(),
       OnlineStores.load(),
       BudgetPlans.load(),
+      Repeats.load(),
       Future.delayed(const Duration(milliseconds: 2000)),
     ]);
     final prefs = await prefsLoad;

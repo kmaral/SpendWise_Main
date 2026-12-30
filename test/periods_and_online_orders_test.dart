@@ -246,7 +246,9 @@ void main() {
 
     await tester.tap(find.text('Daily'));
     await tester.pumpAndSettle();
-    expect(find.text('-₹111'), findsOneWidget);
+    expect(find.text('Spent'), findsOneWidget);
+    expect(find.text('1 expense'), findsOneWidget);
+    expect(find.text('Balance'), findsNothing);
     // The budget is monthly, so it still counts the whole month.
     expect(find.textContaining('₹$monthTotal of ₹1,000 in '), findsOneWidget);
 
@@ -296,7 +298,8 @@ void main() {
       ),
     );
     expect(find.text('Day by day'), findsOneWidget);
-    expect(find.text('-₹300'), findsOneWidget);
+    expect(find.text('SPENT'), findsOneWidget);
+    expect(find.text('₹300.00'), findsOneWidget);
     await tester.tap(find.text('Yearly'));
     await tester.pumpAndSettle();
     expect(find.text('Day by day'), findsNothing);

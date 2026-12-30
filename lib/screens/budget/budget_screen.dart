@@ -5,6 +5,7 @@ import '../../models/models.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/budget.dart';
 import '../../utils/money_format.dart';
+import '../../utils/recently_deleted.dart';
 import '../../utils/period.dart';
 import '../../utils/uncategorized.dart';
 import '../../widgets/app_logo.dart';
@@ -30,7 +31,11 @@ class BudgetScreen extends StatefulWidget {
   State<BudgetScreen> createState() => _BudgetScreenState();
 }
 
-class _BudgetScreenState extends State<BudgetScreen> {
+class _BudgetScreenState extends State<BudgetScreen>
+    with ReloadsRestored {
+  @override
+  void reloadRestored() => _load();
+
   late Period _period = switch (widget.period) {
     null => Period.current(PeriodUnit.month),
     final p when p.budgetMonths == null => p.withUnit(PeriodUnit.month),

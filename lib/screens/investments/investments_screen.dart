@@ -14,6 +14,7 @@ import '../../widgets/bank_field.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/soft_panel.dart';
 import '../../utils/money_format.dart';
+import '../../utils/recently_deleted.dart';
 import 'add_amount_sheet.dart';
 import 'deposit_growth.dart';
 import 'investment_details.dart';
@@ -45,7 +46,12 @@ class InvestmentsScreen extends StatefulWidget {
   State<InvestmentsScreen> createState() => _InvestmentsScreenState();
 }
 
-class _InvestmentsScreenState extends State<InvestmentsScreen> {
+class _InvestmentsScreenState extends State<InvestmentsScreen>
+    with ReloadsRestored {
+  @override
+  void reloadRestored() => _load();
+
+
   List<Investment> _investments = [];
   StreamSubscription<List<Investment>>? _sub;
 
@@ -93,26 +99,14 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
   ];
 
   Future<void> _delete(Investment inv) async {
-    final confirm = await showDialog<bool>(
-      context: context,
-      builder: (_) => AlertDialog(
-        title: const Text('Delete Investment'),
-        content: Text('Delete "${inv.name}"?'),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('Cancel')),
-          FilledButton(
-            style: FilledButton.styleFrom(
-                backgroundColor: AppColors.expense(context)),
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
+    final confirmed = await confirmDelete(
+      context,
+      kind: DeletedKind.investment,
+      name: inv.name,
     );
-    if (confirm != true) return;
-    await DataManager.deleteInvestment(inv.id);
+    if (!confirmed) return;
+    final deleted = await RecentlyDeleted.investment(inv);
+    if (mounted) showDeleted(context, [deleted]);
     await _load();
     widget.onChanged?.call();
   }
